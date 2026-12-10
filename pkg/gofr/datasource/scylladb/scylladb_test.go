@@ -151,7 +151,7 @@ func Test_Query(t *testing.T) {
 	}{
 		{"success case: struct slice", &mockStructSlice, func() {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-			mockDeps.mockSession.EXPECT().Query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().Query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 			mockDeps.mockQuery.EXPECT().Iter().Return(mockDeps.mockIter).Times(1)
 			mockDeps.mockIter.EXPECT().NumRows().Return(1).Times(1)
 			mockDeps.mockIter.EXPECT().Columns().Return([]gocql.ColumnInfo{{Name: "id"}, {Name: "name"}}).Times(1)
@@ -160,7 +160,7 @@ func Test_Query(t *testing.T) {
 		}, &mockStructSlice, nil},
 		{"success case: int slice", &mockIntSlice, func() {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-			mockDeps.mockSession.EXPECT().Query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().Query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 			mockDeps.mockQuery.EXPECT().Iter().Return(mockDeps.mockIter).Times(1)
 			mockDeps.mockIter.EXPECT().NumRows().Return(1).Times(1)
 			mockDeps.mockIter.EXPECT().Scan(gomock.Any()).Times(1)
@@ -168,7 +168,7 @@ func Test_Query(t *testing.T) {
 		}, &mockIntSlice, nil},
 		{"success case: struct", &mockStruct, func() {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-			mockDeps.mockSession.EXPECT().Query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().Query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 			mockDeps.mockQuery.EXPECT().Iter().Return(mockDeps.mockIter).Times(1)
 			mockDeps.mockIter.EXPECT().Columns().Return([]gocql.ColumnInfo{{Name: "id"}, {Name: "name"}}).Times(1)
 			mockDeps.mockIter.EXPECT().Scan(gomock.Any()).Times(1)
@@ -180,20 +180,20 @@ func Test_Query(t *testing.T) {
 		}, mockStructSlice, errDestinationIsNotPointer},
 		{"failure case: dest is int", &mockInt, func() {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-			mockDeps.mockSession.EXPECT().Query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().Query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 			mockDeps.mockQuery.EXPECT().Iter().Return(mockDeps.mockIter).Times(1)
 			mockDeps.mockIter.EXPECT().Close().Return(nil).Times(1)
 		}, &mockInt, errUnexpectedPointer{target: "int"}},
 		{"failure case: query fails before any row is read", &mockErrSlice, func() {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-			mockDeps.mockSession.EXPECT().Query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().Query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 			mockDeps.mockQuery.EXPECT().Iter().Return(mockDeps.mockIter).Times(1)
 			mockDeps.mockIter.EXPECT().NumRows().Return(0).Times(1)
 			mockDeps.mockIter.EXPECT().Close().Return(errMock).Times(1)
 		}, &mockErrSlice, errMock},
 		{"failure case: query fails after a row is read", &mockErrSliceAfterScan, func() {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-			mockDeps.mockSession.EXPECT().Query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().Query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 			mockDeps.mockQuery.EXPECT().Iter().Return(mockDeps.mockIter).Times(1)
 			mockDeps.mockIter.EXPECT().NumRows().Return(1).Times(1)
 			mockDeps.mockIter.EXPECT().Scan(gomock.Any()).Times(1)
@@ -226,12 +226,12 @@ func Test_Exec(t *testing.T) {
 	}{
 		{"success case", func() {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-			mockDeps.mockSession.EXPECT().Query(query).Return(mockDeps.mockQuery).AnyTimes()
+			mockDeps.mockSession.EXPECT().Query(gomock.Any(), query).Return(mockDeps.mockQuery).AnyTimes()
 			mockDeps.mockQuery.EXPECT().Exec().Return(nil).Times(1)
 		}, nil},
 		{"failure case", func() {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-			mockDeps.mockSession.EXPECT().Query(query).Return(mockDeps.mockQuery).AnyTimes()
+			mockDeps.mockSession.EXPECT().Query(gomock.Any(), query).Return(mockDeps.mockQuery).AnyTimes()
 			mockDeps.mockQuery.EXPECT().Exec().Return(errMock).Times(1)
 		}, errMock},
 	}
@@ -294,15 +294,15 @@ func Test_HealthCheck(t *testing.T) {
 		err       error
 	}{
 		{"success case", func() {
-			mockDeps.mockSession.EXPECT().Query(query).Return(mockDeps.mockQuery).Times(1)
-			mockDeps.mockQuery.EXPECT().ExecWithCtx(gomock.Any()).Return(nil).Times(1)
+			mockDeps.mockSession.EXPECT().Query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockQuery.EXPECT().Exec().Return(nil).Times(1)
 		}, &Health{
 			Status:  "UP",
 			Details: map[string]any{"host": client.config.Host, "keyspace": client.config.Keyspace},
 		}, nil},
 		{"failure case: exec error", func() {
-			mockDeps.mockSession.EXPECT().Query(query).Return(mockDeps.mockQuery).Times(1)
-			mockDeps.mockQuery.EXPECT().ExecWithCtx(gomock.Any()).Return(errMock).Times(1)
+			mockDeps.mockSession.EXPECT().Query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockQuery.EXPECT().Exec().Return(errMock).Times(1)
 		}, &Health{
 			Status: "DOWN",
 			Details: map[string]any{"host": client.config.Host, "keyspace": client.config.Keyspace,
@@ -378,11 +378,11 @@ func Test_ExecuteBatchCAS(t *testing.T) {
 	}{
 		{"success case: struct slice", &mockStructSlice, func() {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-			mockDeps.mockSession.EXPECT().executeBatchCAS(mockDeps.mockBatch, gomock.Any()).Return(true, nil).Times(1)
+			mockDeps.mockSession.EXPECT().executeBatchCAS(gomock.Any(), mockDeps.mockBatch, gomock.Any()).Return(true, nil).Times(1)
 		}, &mockStructSlice, nil},
 		{"failure case: executeBatchCAS returns error", &mockStructSlice, func() {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-			mockDeps.mockSession.EXPECT().executeBatchCAS(mockDeps.mockBatch, gomock.Any()).Return(false, assert.AnError).Times(1)
+			mockDeps.mockSession.EXPECT().executeBatchCAS(gomock.Any(), mockDeps.mockBatch, gomock.Any()).Return(false, assert.AnError).Times(1)
 		}, &mockStructSlice, assert.AnError},
 		{"failure case: batch not initialized", &mockStructSlice, func() {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
@@ -447,17 +447,17 @@ func Test_ExecCAS(t *testing.T) {
 	}{
 		{"success case: struct dest, applied true", &mockStruct, func(mockDeps *mockDependencies) {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-			mockDeps.mockSession.EXPECT().Query(query).Return(mockDeps.mockQuery)
+			mockDeps.mockSession.EXPECT().Query(gomock.Any(), query).Return(mockDeps.mockQuery)
 			mockDeps.mockQuery.EXPECT().MapScanCAS(gomock.AssignableToTypeOf(map[string]any{})).Return(true, nil)
 		}, true, nil},
 		{"success case: int dest, applied true", &mockInt, func(mockDeps *mockDependencies) {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-			mockDeps.mockSession.EXPECT().Query(query).Return(mockDeps.mockQuery)
+			mockDeps.mockSession.EXPECT().Query(gomock.Any(), query).Return(mockDeps.mockQuery)
 			mockDeps.mockQuery.EXPECT().ScanCAS(&mockInt).Return(true, nil)
 		}, true, nil},
 		{"failure case: struct dest, error", &mockStruct, func(mockDeps *mockDependencies) {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-			mockDeps.mockSession.EXPECT().Query(query).Return(mockDeps.mockQuery)
+			mockDeps.mockSession.EXPECT().Query(gomock.Any(), query).Return(mockDeps.mockQuery)
 			mockDeps.mockQuery.EXPECT().MapScanCAS(gomock.AssignableToTypeOf(map[string]any{})).Return(false, errMock)
 		}, false, errMock},
 		{"failure case: dest is not pointer", mockInt, func(mockDeps *mockDependencies) {
@@ -465,11 +465,11 @@ func Test_ExecCAS(t *testing.T) {
 		}, false, errDestinationIsNotPointer},
 		{"failure case: dest is slice", &[]int{}, func(mockDeps *mockDependencies) {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-			mockDeps.mockSession.EXPECT().Query(query).Return(mockDeps.mockQuery)
+			mockDeps.mockSession.EXPECT().Query(gomock.Any(), query).Return(mockDeps.mockQuery)
 		}, false, errUnexpectedSlice{target: "[]*[]int"}},
 		{"failure case: dest is map", &map[string]any{}, func(mockDeps *mockDependencies) {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-			mockDeps.mockSession.EXPECT().Query(query).Return(mockDeps.mockQuery)
+			mockDeps.mockSession.EXPECT().Query(gomock.Any(), query).Return(mockDeps.mockQuery)
 		}, false, errUnexpectedMap},
 	}
 
@@ -511,7 +511,7 @@ func Test_ExecCASForwardsValuesAndDest(t *testing.T) {
 			var name string
 
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-			mockDeps.mockSession.EXPECT().Query(stmt, values...).Return(mockDeps.mockQuery)
+			mockDeps.mockSession.EXPECT().Query(gomock.Any(), stmt, values...).Return(mockDeps.mockQuery)
 			mockDeps.mockQuery.EXPECT().ScanCAS(&name).DoAndReturn(func(dest ...any) (bool, error) {
 				*(dest[0].(*string)) = tc.expName
 
@@ -551,7 +551,7 @@ func TestClient_ExecuteBatchCASWithCtx(t *testing.T) {
 			dest:      &mockStructSlice,
 			mockCall: func() {
 				mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-				mockDeps.mockSession.EXPECT().executeBatchCAS(mockDeps.mockBatch, gomock.Any()).Return(true, nil).Times(1)
+				mockDeps.mockSession.EXPECT().executeBatchCAS(gomock.Any(), mockDeps.mockBatch, gomock.Any()).Return(true, nil).Times(1)
 			},
 			expApplied: true,
 			expErr:     nil,
@@ -562,7 +562,7 @@ func TestClient_ExecuteBatchCASWithCtx(t *testing.T) {
 			dest:      &mockStructSlice,
 			mockCall: func() {
 				mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-				mockDeps.mockSession.EXPECT().executeBatchCAS(mockDeps.mockBatch, gomock.Any()).Return(false, assert.AnError).Times(1)
+				mockDeps.mockSession.EXPECT().executeBatchCAS(gomock.Any(), mockDeps.mockBatch, gomock.Any()).Return(false, assert.AnError).Times(1)
 			},
 			expApplied: false,
 			expErr:     assert.AnError,
@@ -604,11 +604,11 @@ func Test_ExecuteBatch(t *testing.T) {
 	}{
 		{"execute batch success", func() {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-			mockDeps.mockSession.EXPECT().executeBatch(mockDeps.mockBatch).Return(nil).Times(1)
+			mockDeps.mockSession.EXPECT().executeBatch(gomock.Any(), mockDeps.mockBatch).Return(nil).Times(1)
 		}, nil},
 		{"execute batch failure", func() {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
-			mockDeps.mockSession.EXPECT().executeBatch(mockDeps.mockBatch).Return(errMock).Times(1)
+			mockDeps.mockSession.EXPECT().executeBatch(gomock.Any(), mockDeps.mockBatch).Return(errMock).Times(1)
 		}, errMock},
 		{"batch not initialized", func() {
 			mockDeps.mockLogger.EXPECT().Debug(gomock.AssignableToTypeOf(&QueryLog{}))
@@ -640,13 +640,13 @@ func Test_HealthCheck_PropagatesContext(t *testing.T) {
 
 	ctx := context.WithValue(t.Context(), key, "yes")
 
-	mockDeps.mockSession.EXPECT().Query("SELECT now() FROM system.local").Return(mockDeps.mockQuery).Times(1)
-	mockDeps.mockQuery.EXPECT().
-		ExecWithCtx(gomock.Cond(func(x any) bool {
+	mockDeps.mockSession.EXPECT().
+		Query(gomock.Cond(func(x any) bool {
 			c, ok := x.(context.Context)
 			return ok && c.Value(key) == "yes"
-		})).
-		Return(nil).Times(1)
+		}), "SELECT now() FROM system.local").
+		Return(mockDeps.mockQuery).Times(1)
+	mockDeps.mockQuery.EXPECT().Exec().Return(nil).Times(1)
 
 	_, err := client.HealthCheck(ctx)
 

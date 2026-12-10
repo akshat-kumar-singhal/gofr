@@ -33,14 +33,16 @@ func Test_ScyllaSessionClosedOperations(t *testing.T) {
 		expErr    error
 	}{
 		{
-			desc:      "query exec",
-			operation: func(s *scyllaSession) error { return s.Query("INSERT INTO users (id) VALUES (?)", 1).Exec() },
-			expErr:    gocql.ErrSessionClosed,
+			desc: "query exec",
+			operation: func(s *scyllaSession) error {
+				return s.Query(t.Context(), "INSERT INTO users (id) VALUES (?)", 1).Exec()
+			},
+			expErr: gocql.ErrSessionClosed,
 		},
 		{
 			desc: "query map scan cas",
 			operation: func(s *scyllaSession) error {
-				_, err := s.Query("UPDATE users SET name = ? WHERE id = ? IF EXISTS", "a", 1).MapScanCAS(map[string]any{})
+				_, err := s.Query(t.Context(), "UPDATE users SET name = ? WHERE id = ? IF EXISTS", "a", 1).MapScanCAS(map[string]any{})
 
 				return err
 			},
@@ -51,7 +53,7 @@ func Test_ScyllaSessionClosedOperations(t *testing.T) {
 			operation: func(s *scyllaSession) error {
 				var name string
 
-				_, err := s.Query("UPDATE users SET name = ? WHERE id = ? IF EXISTS", "a", 1).ScanCAS(&name)
+				_, err := s.Query(t.Context(), "UPDATE users SET name = ? WHERE id = ? IF EXISTS", "a", 1).ScanCAS(&name)
 
 				return err
 			},
@@ -63,7 +65,7 @@ func Test_ScyllaSessionClosedOperations(t *testing.T) {
 				b := s.newBatch(gocql.LoggedBatch)
 				b.Query("INSERT INTO users (id) VALUES (?)", 1)
 
-				return s.executeBatch(b)
+				return s.executeBatch(t.Context(), b)
 			},
 			expErr: gocql.ErrSessionClosed,
 		},
@@ -73,7 +75,7 @@ func Test_ScyllaSessionClosedOperations(t *testing.T) {
 				b := s.newBatch(gocql.LoggedBatch)
 				b.Query("INSERT INTO users (id) VALUES (?) IF NOT EXISTS", 1)
 
-				_, err := s.executeBatchCAS(b)
+				_, err := s.executeBatchCAS(t.Context(), b)
 
 				return err
 			},

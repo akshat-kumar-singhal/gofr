@@ -18,16 +18,15 @@ type clusterConfig interface {
 
 // session defines methods for interacting with a Cassandra session.
 type session interface {
-	query(stmt string, values ...any) query
+	query(ctx context.Context, stmt string, values ...any) query
 	newBatch(batchtype gocql.BatchType) batch
-	executeBatch(batch batch) error
-	executeBatchCAS(b batch, dest ...any) (bool, error)
+	executeBatch(ctx context.Context, batch batch) error
+	executeBatchCAS(ctx context.Context, b batch, dest ...any) (bool, error)
 }
 
 // query defines methods for interacting with a Cassandra query.
 type query interface {
 	exec() error
-	execWithCtx(ctx context.Context) error
 	iter() iterator
 	mapScanCAS(dest map[string]any) (applied bool, err error)
 	scanCAS(dest ...any) (applied bool, err error)

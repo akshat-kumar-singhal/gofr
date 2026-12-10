@@ -60,10 +60,10 @@ func Test_ExecuteBatch(t *testing.T) {
 		expErr   error
 	}{
 		{"execute batch success", func() {
-			mockDeps.mockSession.EXPECT().executeBatch(mockDeps.mockBatch).Return(nil).Times(1)
+			mockDeps.mockSession.EXPECT().executeBatch(gomock.Any(), mockDeps.mockBatch).Return(nil).Times(1)
 		}, nil},
 		{"execute batch failure", func() {
-			mockDeps.mockSession.EXPECT().executeBatch(mockDeps.mockBatch).Return(errMock).Times(1)
+			mockDeps.mockSession.EXPECT().executeBatch(gomock.Any(), mockDeps.mockBatch).Return(errMock).Times(1)
 		}, errMock},
 		{"batch not initialized", func() {
 			client.cassandra.batches = nil
@@ -133,10 +133,10 @@ func Test_ExecuteBatchCAS(t *testing.T) {
 		expErr   error
 	}{
 		{"success case: struct slice", &mockStructSlice, func() {
-			mockDeps.mockSession.EXPECT().executeBatchCAS(mockDeps.mockBatch, gomock.Any()).Return(true, nil).Times(1)
+			mockDeps.mockSession.EXPECT().executeBatchCAS(gomock.Any(), mockDeps.mockBatch, gomock.Any()).Return(true, nil).Times(1)
 		}, &mockStructSlice, nil},
 		{"failure case: executeBatchCAS returns error", &mockStructSlice, func() {
-			mockDeps.mockSession.EXPECT().executeBatchCAS(mockDeps.mockBatch, gomock.Any()).Return(false, assert.AnError).Times(1)
+			mockDeps.mockSession.EXPECT().executeBatchCAS(gomock.Any(), mockDeps.mockBatch, gomock.Any()).Return(false, assert.AnError).Times(1)
 		}, &mockStructSlice, assert.AnError},
 		{"failure case: batch not initialized", &mockStructSlice, func() {
 			client.cassandra.batches = nil
@@ -166,7 +166,7 @@ func Test_ExecuteBatchCASForwardsDest(t *testing.T) {
 	)
 
 	mockDeps.mockSession.EXPECT().
-		executeBatchCAS(mockDeps.mockBatch, samePointer(&id), samePointer(&name)).
+		executeBatchCAS(gomock.Any(), mockDeps.mockBatch, samePointer(&id), samePointer(&name)).
 		Return(true, nil).Times(1)
 
 	applied, err := client.ExecuteBatchCAS(mockBatchName, &id, &name)

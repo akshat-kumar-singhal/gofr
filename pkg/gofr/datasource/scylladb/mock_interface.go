@@ -178,20 +178,6 @@ func (mr *MockqueryMockRecorder) Exec() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Exec", reflect.TypeOf((*Mockquery)(nil).Exec))
 }
 
-// ExecWithCtx mocks base method.
-func (m *Mockquery) ExecWithCtx(ctx context.Context) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ExecWithCtx", ctx)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// ExecWithCtx indicates an expected call of ExecWithCtx.
-func (mr *MockqueryMockRecorder) ExecWithCtx(ctx any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ExecWithCtx", reflect.TypeOf((*Mockquery)(nil).ExecWithCtx), ctx)
-}
-
 // Iter mocks base method.
 func (m *Mockquery) Iter() iterator {
 	m.ctrl.T.Helper()
@@ -320,9 +306,9 @@ func (m *Mocksession) EXPECT() *MocksessionMockRecorder {
 }
 
 // Query mocks base method.
-func (m *Mocksession) Query(stmt string, values ...any) query {
+func (m *Mocksession) Query(ctx context.Context, stmt string, values ...any) query {
 	m.ctrl.T.Helper()
-	varargs := []any{stmt}
+	varargs := []any{ctx, stmt}
 	for _, a := range values {
 		varargs = append(varargs, a)
 	}
@@ -332,30 +318,30 @@ func (m *Mocksession) Query(stmt string, values ...any) query {
 }
 
 // Query indicates an expected call of Query.
-func (mr *MocksessionMockRecorder) Query(stmt any, values ...any) *gomock.Call {
+func (mr *MocksessionMockRecorder) Query(ctx, stmt any, values ...any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{stmt}, values...)
+	varargs := append([]any{ctx, stmt}, values...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Query", reflect.TypeOf((*Mocksession)(nil).Query), varargs...)
 }
 
 // executeBatch mocks base method.
-func (m *Mocksession) executeBatch(batch batch) error {
+func (m *Mocksession) executeBatch(ctx context.Context, batch batch) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "executeBatch", batch)
+	ret := m.ctrl.Call(m, "executeBatch", ctx, batch)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // executeBatch indicates an expected call of executeBatch.
-func (mr *MocksessionMockRecorder) executeBatch(batch any) *gomock.Call {
+func (mr *MocksessionMockRecorder) executeBatch(ctx, batch any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "executeBatch", reflect.TypeOf((*Mocksession)(nil).executeBatch), batch)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "executeBatch", reflect.TypeOf((*Mocksession)(nil).executeBatch), ctx, batch)
 }
 
 // executeBatchCAS mocks base method.
-func (m *Mocksession) executeBatchCAS(batch batch, dest ...any) (bool, error) {
+func (m *Mocksession) executeBatchCAS(ctx context.Context, batch batch, dest ...any) (bool, error) {
 	m.ctrl.T.Helper()
-	varargs := []any{batch}
+	varargs := []any{ctx, batch}
 	for _, a := range dest {
 		varargs = append(varargs, a)
 	}
@@ -366,9 +352,9 @@ func (m *Mocksession) executeBatchCAS(batch batch, dest ...any) (bool, error) {
 }
 
 // executeBatchCAS indicates an expected call of executeBatchCAS.
-func (mr *MocksessionMockRecorder) executeBatchCAS(batch any, dest ...any) *gomock.Call {
+func (mr *MocksessionMockRecorder) executeBatchCAS(ctx, batch any, dest ...any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{batch}, dest...)
+	varargs := append([]any{ctx, batch}, dest...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "executeBatchCAS", reflect.TypeOf((*Mocksession)(nil).executeBatchCAS), varargs...)
 }
 

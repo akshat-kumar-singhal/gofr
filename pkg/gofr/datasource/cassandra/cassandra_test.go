@@ -144,7 +144,7 @@ func Test_Query(t *testing.T) {
 		expErr   error
 	}{
 		{"success case: struct slice", &mockStructSlice, func() {
-			mockDeps.mockSession.EXPECT().query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 			mockDeps.mockQuery.EXPECT().iter().Return(mockDeps.mockIter).Times(1)
 			mockDeps.mockIter.EXPECT().numRows().Return(1).Times(1)
 			mockDeps.mockIter.EXPECT().columns().Return([]gocql.ColumnInfo{{Name: "id"}, {Name: "name"}}).Times(1)
@@ -152,14 +152,14 @@ func Test_Query(t *testing.T) {
 			mockDeps.mockIter.EXPECT().close().Return(nil).Times(1)
 		}, &mockStructSlice, nil},
 		{"success case: int slice", &mockIntSlice, func() {
-			mockDeps.mockSession.EXPECT().query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 			mockDeps.mockQuery.EXPECT().iter().Return(mockDeps.mockIter).Times(1)
 			mockDeps.mockIter.EXPECT().numRows().Return(1).Times(1)
 			mockDeps.mockIter.EXPECT().scan(gomock.Any()).Times(1)
 			mockDeps.mockIter.EXPECT().close().Return(nil).Times(1)
 		}, &mockIntSlice, nil},
 		{"success case: struct", &mockStruct, func() {
-			mockDeps.mockSession.EXPECT().query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 			mockDeps.mockQuery.EXPECT().iter().Return(mockDeps.mockIter).Times(1)
 			mockDeps.mockIter.EXPECT().columns().Return([]gocql.ColumnInfo{{Name: "id"}, {Name: "name"}}).Times(1)
 			mockDeps.mockIter.EXPECT().scan(gomock.Any()).Times(1)
@@ -168,18 +168,18 @@ func Test_Query(t *testing.T) {
 		{"failure case: dest is not pointer", mockStructSlice, func() {}, mockStructSlice,
 			errDestinationIsNotPointer},
 		{"failure case: dest is int", &mockInt, func() {
-			mockDeps.mockSession.EXPECT().query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 			mockDeps.mockQuery.EXPECT().iter().Return(mockDeps.mockIter).Times(1)
 			mockDeps.mockIter.EXPECT().close().Return(nil).Times(1)
 		}, &mockInt, errUnexpectedPointer{target: "int"}},
 		{"failure case: query fails before any row is read", &mockErrSlice, func() {
-			mockDeps.mockSession.EXPECT().query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 			mockDeps.mockQuery.EXPECT().iter().Return(mockDeps.mockIter).Times(1)
 			mockDeps.mockIter.EXPECT().numRows().Return(0).Times(1)
 			mockDeps.mockIter.EXPECT().close().Return(errMock).Times(1)
 		}, &mockErrSlice, errMock},
 		{"failure case: query fails after a row is read", &mockErrSliceAfterScan, func() {
-			mockDeps.mockSession.EXPECT().query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 			mockDeps.mockQuery.EXPECT().iter().Return(mockDeps.mockIter).Times(1)
 			mockDeps.mockIter.EXPECT().numRows().Return(1).Times(1)
 			mockDeps.mockIter.EXPECT().scan(gomock.Any()).Times(1)
@@ -208,11 +208,11 @@ func Test_Exec(t *testing.T) {
 		expErr   error
 	}{
 		{"success case", func() {
-			mockDeps.mockSession.EXPECT().query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 			mockDeps.mockQuery.EXPECT().exec().Return(nil).Times(1)
 		}, nil},
 		{"failure case", func() {
-			mockDeps.mockSession.EXPECT().query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 			mockDeps.mockQuery.EXPECT().exec().Return(errMock).Times(1)
 		}, errMock},
 	}
@@ -247,27 +247,27 @@ func Test_ExecCAS(t *testing.T) {
 		expErr     error
 	}{
 		{"success case: struct dest, applied true", &mockStruct, func() {
-			mockDeps.mockSession.EXPECT().query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 			mockDeps.mockQuery.EXPECT().mapScanCAS(gomock.AssignableToTypeOf(map[string]any{})).Return(true, nil).Times(1)
 		}, true, nil},
 		{"success case: int dest, applied true", &mockInt, func() {
-			mockDeps.mockSession.EXPECT().query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 			mockDeps.mockQuery.EXPECT().scanCAS(&mockInt).Return(true, nil).Times(1)
 		}, true, nil},
 		{"failure case: struct dest, error", &mockStruct, func() {
-			mockDeps.mockSession.EXPECT().query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 			mockDeps.mockQuery.EXPECT().mapScanCAS(gomock.AssignableToTypeOf(map[string]any{})).Return(false, errMock).Times(1)
 		}, false, errMock},
 		{"failure case: int dest, error", &mockInt, func() {
-			mockDeps.mockSession.EXPECT().query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 			mockDeps.mockQuery.EXPECT().scanCAS(&mockInt).Return(false, errMock).Times(1)
 		}, false, errMock},
 		{"failure case: dest is not pointer", mockInt, func() {}, false, errDestinationIsNotPointer},
 		{"failure case: dest is slice", &[]int{}, func() {
-			mockDeps.mockSession.EXPECT().query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 		}, false, errUnexpectedSlice{target: "[]*[]int"}},
 		{"failure case: dest is map", &map[string]any{}, func() {
-			mockDeps.mockSession.EXPECT().query(query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockSession.EXPECT().query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
 		}, false, errUnexpectedMap},
 	}
 
@@ -296,7 +296,7 @@ func Test_ExecForwardsBindValues(t *testing.T) {
 		t.Run(tc.desc, func(t *testing.T) {
 			client, mockDeps := initTest(t)
 
-			mockDeps.mockSession.EXPECT().query(stmt, tc.values...).Return(mockDeps.mockQuery)
+			mockDeps.mockSession.EXPECT().query(gomock.Any(), stmt, tc.values...).Return(mockDeps.mockQuery)
 			mockDeps.mockQuery.EXPECT().exec().Return(nil)
 
 			require.NoError(t, client.Exec(stmt, tc.values...))
@@ -327,7 +327,7 @@ func Test_ExecCASForwardsValuesAndDest(t *testing.T) {
 
 			var name string
 
-			mockDeps.mockSession.EXPECT().query(stmt, values...).Return(mockDeps.mockQuery)
+			mockDeps.mockSession.EXPECT().query(gomock.Any(), stmt, values...).Return(mockDeps.mockQuery)
 			mockDeps.mockQuery.EXPECT().scanCAS(&name).DoAndReturn(func(dest ...any) (bool, error) {
 				*(dest[0].(*string)) = tc.expName
 
@@ -392,15 +392,15 @@ func Test_HealthCheck(t *testing.T) {
 		err       error
 	}{
 		{"success case", func() {
-			mockDeps.mockSession.EXPECT().query(query).Return(mockDeps.mockQuery).Times(1)
-			mockDeps.mockQuery.EXPECT().execWithCtx(gomock.Any()).Return(nil).Times(1)
+			mockDeps.mockSession.EXPECT().query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockQuery.EXPECT().exec().Return(nil).Times(1)
 		}, &Health{
 			Status:  "UP",
 			Details: map[string]any{"host": client.config.Hosts, "keyspace": client.config.Keyspace},
 		}, nil},
 		{"failure case: exec error", func() {
-			mockDeps.mockSession.EXPECT().query(query).Return(mockDeps.mockQuery).Times(1)
-			mockDeps.mockQuery.EXPECT().execWithCtx(gomock.Any()).Return(errMock).Times(1)
+			mockDeps.mockSession.EXPECT().query(gomock.Any(), query).Return(mockDeps.mockQuery).Times(1)
+			mockDeps.mockQuery.EXPECT().exec().Return(errMock).Times(1)
 		}, &Health{
 			Status: "DOWN",
 			Details: map[string]any{"host": client.config.Hosts, "keyspace": client.config.Keyspace,
@@ -437,7 +437,7 @@ func Test_CreateSession_Error(t *testing.T) {
 func Test_cassandraSession_Query(t *testing.T) {
 	c := &cassandraSession{session: &gocql.Session{}}
 
-	q := c.query("sample query")
+	q := c.query(t.Context(), "sample query")
 
 	assert.NotNil(t, q, "Test Failed")
 	assert.IsType(t, &cassandraQuery{}, q, "Test Failed")
@@ -454,13 +454,13 @@ func Test_HealthCheck_PropagatesContext(t *testing.T) {
 
 	ctx := context.WithValue(t.Context(), key, "yes")
 
-	mockDeps.mockSession.EXPECT().query("SELECT now() FROM system.local").Return(mockDeps.mockQuery).Times(1)
-	mockDeps.mockQuery.EXPECT().
-		execWithCtx(gomock.Cond(func(x any) bool {
+	mockDeps.mockSession.EXPECT().
+		query(gomock.Cond(func(x any) bool {
 			c, ok := x.(context.Context)
 			return ok && c.Value(key) == "yes"
-		})).
-		Return(nil).Times(1)
+		}), "SELECT now() FROM system.local").
+		Return(mockDeps.mockQuery).Times(1)
+	mockDeps.mockQuery.EXPECT().exec().Return(nil).Times(1)
 
 	_, err := client.HealthCheck(ctx)
 

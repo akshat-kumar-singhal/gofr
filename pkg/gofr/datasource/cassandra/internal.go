@@ -48,13 +48,6 @@ func (c *cassandraQuery) exec() error {
 	return c.query.Exec()
 }
 
-// execWithCtx performs a Cassandra's Query Exec bound to ctx, so the caller's
-// deadline or cancellation applies to the query.
-// This method wraps `WithContext(ctx).Exec()` of the underlying `query` object.
-func (c *cassandraQuery) execWithCtx(ctx context.Context) error {
-	return c.query.WithContext(ctx).Exec()
-}
-
 // iter returns a Cassandra iterator.
 // This method wraps the `Iter` method of the underlying `query` object.
 func (c *cassandraQuery) iter() iterator {
@@ -114,28 +107,28 @@ type cassandraSession struct {
 	session *gocql.Session
 }
 
-// query creates a Cassandra query.
-// This method wraps the `Query` method of the underlying `session` object.
-func (c *cassandraSession) query(stmt string, values ...any) query {
-	return &cassandraQuery{query: c.session.Query(stmt, values...)}
+// query creates a Cassandra query bound to ctx, so the caller's deadline or cancellation applies to it.
+// This method wraps `Query(...).WithContext(ctx)` of the underlying `session` object.
+func (c *cassandraSession) query(ctx context.Context, stmt string, values ...any) query {
+	return &cassandraQuery{query: c.session.Query(stmt, values...).WithContext(ctx)}
 }
 
 func (c *cassandraSession) newBatch(batchType gocql.BatchType) batch {
 	return &cassandraBatch{batch: c.session.NewBatch(batchType)}
 }
 
-// executeBatch executes a batch operation and returns nil if successful otherwise an error is returned describing the failure.
+// executeBatch executes a batch operation bound to ctx and returns nil if successful otherwise an error is returned describing the failure.
 // This method wraps the `ExecuteBatch` method of the underlying `session` object.
-func (c *cassandraSession) executeBatch(b batch) error {
-	gocqlBatch := b.getBatch()
+func (c *cassandraSession) executeBatch(ctx context.Context, b batch) error {
+	gocqlBatch := b.getBatch().WithContext(ctx)
 
 	return c.session.ExecuteBatch(gocqlBatch)
 }
 
-// executeBatchCAS executes a batch operation and returns true if successful.
+// executeBatchCAS executes a batch operation bound to ctx and returns true if successful.
 // This method wraps the `executeBatchCAS` method of the underlying `session` object.
-func (c *cassandraSession) executeBatchCAS(b batch, dest ...any) (bool, error) {
-	gocqlBatch := b.getBatch()
+func (c *cassandraSession) executeBatchCAS(ctx context.Context, b batch, dest ...any) (bool, error) {
+	gocqlBatch := b.getBatch().WithContext(ctx)
 
 	applied, _, err := c.session.ExecuteBatchCAS(gocqlBatch, dest...)
 

@@ -140,7 +140,7 @@ func (c *Client) QueryWithCtx(ctx context.Context, dest any, stmt string, values
 	}
 
 	rv := rvo.Elem()
-	iter := c.cassandra.session.query(stmt, values...).iter()
+	iter := c.cassandra.session.query(ctx, stmt, values...).iter()
 
 	// gocql only reports a failed query through Close, scan/numRows just look
 	// like an empty result set. Close on every path and keep the first error.
@@ -193,7 +193,7 @@ func (c *Client) ExecWithCtx(ctx context.Context, stmt string, values ...any) er
 
 	defer c.sendOperationStats(&QueryLog{Operation: "ExecWithCtx", Query: stmt, Keyspace: c.config.Keyspace}, time.Now(), "exec", span)
 
-	return c.cassandra.session.query(stmt, values...).exec()
+	return c.cassandra.session.query(ctx, stmt, values...).exec()
 }
 
 // ExecCASWithCtx executes a CQL query in the Cassandra database and returns the true if the query is applied.
@@ -217,7 +217,7 @@ func (c *Client) ExecCASWithCtx(ctx context.Context, dest any, stmt string, valu
 	}
 
 	rv := rvo.Elem()
-	q := c.cassandra.session.query(stmt, values...)
+	q := c.cassandra.session.query(ctx, stmt, values...)
 
 	switch rv.Kind() {
 	case reflect.Struct:
@@ -437,7 +437,7 @@ func (c *Client) HealthCheck(ctx context.Context) (any, error) {
 		return &h, errStatusDown
 	}
 
-	err := c.cassandra.session.query("SELECT now() FROM system.local").execWithCtx(ctx)
+	err := c.cassandra.session.query(ctx, "SELECT now() FROM system.local").exec()
 	if err != nil {
 		h.Status = statusDown
 		h.Details["message"] = err.Error()

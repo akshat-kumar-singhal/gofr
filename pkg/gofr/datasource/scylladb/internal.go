@@ -48,12 +48,6 @@ func (s *scylladbQuery) Exec() error {
 	return s.query.Exec()
 }
 
-// ExecWithCtx performs a ScyllaDB Query Exec bound to ctx, so the caller's
-// deadline or cancellation applies to the query.
-func (s *scylladbQuery) ExecWithCtx(ctx context.Context) error {
-	return s.query.WithContext(ctx).Exec()
-}
-
 // Iter returns a ScyllaDB iterator.
 func (s *scylladbQuery) Iter() iterator {
 	iter := scylladbIterator{iter: s.query.Iter()}
@@ -106,9 +100,9 @@ type scyllaSession struct {
 	session *gocql.Session
 }
 
-// Query creates a ScyllaDB query.
-func (s *scyllaSession) Query(stmt string, values ...any) query {
-	return &scylladbQuery{query: s.session.Query(stmt, values...)}
+// Query creates a ScyllaDB query bound to ctx, so the caller's deadline or cancellation applies to it.
+func (s *scyllaSession) Query(ctx context.Context, stmt string, values ...any) query {
+	return &scylladbQuery{query: s.session.Query(stmt, values...).WithContext(ctx)}
 }
 
 // newBatch creates a `gocql.BatchType`.
@@ -116,16 +110,16 @@ func (s *scyllaSession) newBatch(batchType gocql.BatchType) batch {
 	return &scyllaBatch{batch: s.session.NewBatch(batchType)}
 }
 
-// executeBatch executes a batch operation.
-func (s *scyllaSession) executeBatch(b batch) error {
-	gocqlBatch := b.getBatch()
+// executeBatch executes a batch operation bound to ctx.
+func (s *scyllaSession) executeBatch(ctx context.Context, b batch) error {
+	gocqlBatch := b.getBatch().WithContext(ctx)
 
 	return s.session.ExecuteBatch(gocqlBatch)
 }
 
-// executeBatchCAS executes a batch operation and returns true if successful.
-func (s *scyllaSession) executeBatchCAS(batch batch, dest ...any) (bool, error) {
-	gocqlBatch := batch.getBatch()
+// executeBatchCAS executes a batch operation bound to ctx and returns true if successful.
+func (s *scyllaSession) executeBatchCAS(ctx context.Context, batch batch, dest ...any) (bool, error) {
+	gocqlBatch := batch.getBatch().WithContext(ctx)
 
 	applied, _, err := s.session.ExecuteBatchCAS(gocqlBatch, dest...)
 

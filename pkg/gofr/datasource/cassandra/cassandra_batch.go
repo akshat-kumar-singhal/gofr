@@ -57,7 +57,7 @@ func (c *Client) ExecuteBatchWithCtx(ctx context.Context, name string) error {
 		return errBatchNotInitialized
 	}
 
-	return c.cassandra.session.executeBatch(b)
+	return c.cassandra.session.executeBatch(ctx, b)
 }
 
 // ExecuteBatchCASWithCtx runs the named batch as a compare-and-set. Like ExecuteBatchWithCtx, it uses the
@@ -76,5 +76,5 @@ func (c *Client) ExecuteBatchCASWithCtx(ctx context.Context, name string, dest .
 		return false, errBatchNotInitialized
 	}
 
-	return c.cassandra.session.executeBatchCAS(b, dest...)
+	return c.cassandra.session.executeBatchCAS(ctx, b, dest...)
 }

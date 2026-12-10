@@ -53,6 +53,8 @@ type CassandraBatchWithContext interface {
 GoFr simplifies Cassandra integration with a well-defined interface. Users can easily implement any driver that adheres
 to this interface, fostering a user-friendly experience.
 
+The `ctx` passed to `QueryWithCtx`, `ExecWithCtx`, `ExecCASWithCtx`, `ExecuteBatchWithCtx` and `ExecuteBatchCASWithCtx` bounds that query or batch run: when the request is canceled or its deadline passes, the call returns `context.Canceled` or `context.DeadlineExceeded`. The `ctx` passed to `NewBatchWithCtx` and `BatchQueryWithCtx` is used for tracing only; it does not bound the later execute. The methods without `ctx` use `context.Background()`.
+
 Import the gofr's external driver for Cassandra:
 
 ```shell

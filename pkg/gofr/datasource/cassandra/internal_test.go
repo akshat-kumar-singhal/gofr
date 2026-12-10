@@ -23,14 +23,16 @@ func Test_CassandraSessionClosedOperations(t *testing.T) {
 		expErr    error
 	}{
 		{
-			desc:      "query exec",
-			operation: func(c *cassandraSession) error { return c.query("INSERT INTO users (id) VALUES (?)", 1).exec() },
-			expErr:    gocql.ErrSessionClosed,
+			desc: "query exec",
+			operation: func(c *cassandraSession) error {
+				return c.query(t.Context(), "INSERT INTO users (id) VALUES (?)", 1).exec()
+			},
+			expErr: gocql.ErrSessionClosed,
 		},
 		{
 			desc: "query map scan cas",
 			operation: func(c *cassandraSession) error {
-				_, err := c.query("UPDATE users SET name = ? WHERE id = ? IF EXISTS", "a", 1).mapScanCAS(map[string]any{})
+				_, err := c.query(t.Context(), "UPDATE users SET name = ? WHERE id = ? IF EXISTS", "a", 1).mapScanCAS(map[string]any{})
 
 				return err
 			},
@@ -41,7 +43,7 @@ func Test_CassandraSessionClosedOperations(t *testing.T) {
 			operation: func(c *cassandraSession) error {
 				var name string
 
-				_, err := c.query("UPDATE users SET name = ? WHERE id = ? IF EXISTS", "a", 1).scanCAS(&name)
+				_, err := c.query(t.Context(), "UPDATE users SET name = ? WHERE id = ? IF EXISTS", "a", 1).scanCAS(&name)
 
 				return err
 			},
@@ -53,7 +55,7 @@ func Test_CassandraSessionClosedOperations(t *testing.T) {
 				b := c.newBatch(gocql.LoggedBatch)
 				b.Query("INSERT INTO users (id) VALUES (?)", 1)
 
-				return c.executeBatch(b)
+				return c.executeBatch(t.Context(), b)
 			},
 			expErr: gocql.ErrSessionClosed,
 		},
@@ -63,7 +65,7 @@ func Test_CassandraSessionClosedOperations(t *testing.T) {
 				b := c.newBatch(gocql.LoggedBatch)
 				b.Query("INSERT INTO users (id) VALUES (?) IF NOT EXISTS", 1)
 
-				_, err := c.executeBatchCAS(b)
+				_, err := c.executeBatchCAS(t.Context(), b)
 
 				return err
 			},

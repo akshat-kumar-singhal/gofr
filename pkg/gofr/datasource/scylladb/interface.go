@@ -25,7 +25,6 @@ type iterator interface {
 // query defines methods for interacting with a ScyllaDB query.
 type query interface {
 	Exec() error
-	ExecWithCtx(ctx context.Context) error
 	Iter() iterator
 	MapScanCAS(dest map[string]any) (applied bool, err error)
 	ScanCAS(dest ...any) (applied bool, err error)
@@ -39,8 +38,8 @@ type batch interface {
 
 // session defines methods for interacting with a ScyllaDB session.
 type session interface {
-	Query(stmt string, values ...any) query
+	Query(ctx context.Context, stmt string, values ...any) query
 	newBatch(batchType gocql.BatchType) batch
-	executeBatch(batch batch) error
-	executeBatchCAS(batch batch, dest ...any) (bool, error)
+	executeBatch(ctx context.Context, batch batch) error
+	executeBatchCAS(ctx context.Context, batch batch, dest ...any) (bool, error)
 }

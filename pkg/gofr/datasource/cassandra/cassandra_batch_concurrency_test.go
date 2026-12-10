@@ -29,12 +29,12 @@ type fakeSession struct {
 	casOK   bool
 }
 
-func (*fakeSession) query(string, ...any) query { return nil }
+func (*fakeSession) query(context.Context, string, ...any) query { return nil }
 func (*fakeSession) newBatch(gocql.BatchType) batch {
 	return &fakeBatch{}
 }
-func (f *fakeSession) executeBatch(batch) error { return f.execErr }
-func (f *fakeSession) executeBatchCAS(batch, ...any) (bool, error) {
+func (f *fakeSession) executeBatch(context.Context, batch) error { return f.execErr }
+func (f *fakeSession) executeBatchCAS(context.Context, batch, ...any) (bool, error) {
 	return f.casOK, f.casErr
 }
 

@@ -126,7 +126,7 @@ func (c *Client) ExecWithCtx(ctx context.Context, stmt string, values ...any) er
 	span := c.addTrace(ctx, "exec", stmt)
 	defer c.sendOperationStats(&QueryLog{Operation: "ExecWithCtx", Query: stmt, Keyspace: c.config.Keyspace}, time.Now(), "exec", span)
 
-	return c.scylla.session.Query(stmt, values...).Exec()
+	return c.scylla.session.Query(ctx, stmt, values...).Exec()
 }
 
 // ExecCAS performs Compare and Set operation on ScyllaDB cluster.
@@ -155,7 +155,7 @@ func (c *Client) ExecCASWithCtx(ctx context.Context, dest any, stmt string, valu
 	}
 
 	rv := rvo.Elem()
-	q := c.scylla.session.Query(stmt, values...)
+	q := c.scylla.session.Query(ctx, stmt, values...)
 
 	switch rv.Kind() {
 	case reflect.Struct:
@@ -193,7 +193,7 @@ func (c *Client) QueryWithCtx(ctx context.Context, dest any, stmt string, values
 	}
 
 	rv := rvo.Elem()
-	iter := c.scylla.session.Query(stmt, values...).Iter()
+	iter := c.scylla.session.Query(ctx, stmt, values...).Iter()
 
 	// gocql only reports a failed query through Close, Scan/NumRows just look
 	// like an empty result set. Close on every path and keep the first error.
@@ -346,7 +346,7 @@ func (c *Client) ExecuteBatchWithCtx(ctx context.Context, name string) error {
 		return errBatchNotInitialized
 	}
 
-	return c.scylla.session.executeBatch(b)
+	return c.scylla.session.executeBatch(ctx, b)
 }
 
 // ExecuteBatchCAS executes a Compare and set operation on ScyllaDB cluster using the provided batch name.
@@ -370,7 +370,7 @@ func (c *Client) ExecuteBatchCASWithCtx(ctx context.Context, name string, dest .
 		return false, errBatchNotInitialized
 	}
 
-	return c.scylla.session.executeBatchCAS(b, dest...)
+	return c.scylla.session.executeBatchCAS(ctx, b, dest...)
 }
 
 // ExecuteBatch executes a previously initialized batch operation in a ScyllaDB cluster
@@ -400,7 +400,7 @@ func (c *Client) HealthCheck(ctx context.Context) (any, error) {
 		return &h, errStatusDown
 	}
 
-	err := c.scylla.session.Query("SELECT now() FROM system.local").ExecWithCtx(ctx)
+	err := c.scylla.session.Query(ctx, "SELECT now() FROM system.local").Exec()
 	if err != nil {
 		h.Status = statusDown
 		h.Details["message"] = err.Error()
