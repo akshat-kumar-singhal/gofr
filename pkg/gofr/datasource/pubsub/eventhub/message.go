@@ -10,6 +10,9 @@ type Message struct {
 	event     *azeventhubs.ReceivedEventData
 	processor checkpointer // nil when there is nothing to checkpoint
 	logger    Logger
+	// committed, when set, is called once the checkpoint was written, so the reader of the partition
+	// knows it can go on to the next event.
+	committed func()
 }
 
 func (a *Message) Commit() {
@@ -22,6 +25,10 @@ func (a *Message) Commit() {
 		a.logger.Errorf("failed to acknowledge event with eventID %v: %v", a.event.MessageID, err)
 
 		return
+	}
+
+	if a.committed != nil {
+		a.committed()
 	}
 
 	a.logger.Debugf("Message committed via processor checkpoint (MessageID: %v)", a.event.MessageID)

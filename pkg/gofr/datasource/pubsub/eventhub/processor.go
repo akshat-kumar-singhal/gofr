@@ -133,10 +133,25 @@ func (c *Client) superviseProcessor(ctx context.Context, proc eventProcessor) {
 	for proc != nil {
 		c.setProcessorErr(nil)
 
+		// The partition readers live exactly as long as this processor's Run: they close their clients
+		// when it returns, and the next processor gets readers of its own.
+		runCtx, stopReaders := context.WithCancel(ctx)
+		readersDone := make(chan struct{})
+
+		go func(p eventProcessor) {
+			defer close(readersDone)
+
+			c.streamPartitions(runCtx, p)
+		}(proc)
+
 		started := c.now()
 		err := proc.Run(ctx)
 
+		stopReaders()
+
 		if ctx.Err() != nil {
+			<-readersDone
+
 			return
 		}
 
@@ -146,6 +161,8 @@ func (c *Client) superviseProcessor(ctx context.Context, proc eventProcessor) {
 
 		c.setProcessorErr(err)
 		c.logger.Errorf("error occurred while running processor %v", err)
+
+		<-readersDone
 
 		// A processor that ran long enough was working; its failure starts the backoff over.
 		if c.now().Sub(started) >= healthyRunDuration {

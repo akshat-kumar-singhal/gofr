@@ -893,50 +893,6 @@ func TestSubscribe_NotConnected(t *testing.T) {
 	}
 }
 
-func TestGetReceiveTimeout(t *testing.T) {
-	testCases := []struct {
-		name            string
-		consumer        consumerClient
-		expectedBasic   bool
-		expectedTimeout time.Duration
-	}{
-		{
-			name:            "not_connected",
-			consumer:        nil,
-			expectedBasic:   false,
-			expectedTimeout: time.Second,
-		},
-		{
-			name:            "properties_error",
-			consumer:        &mockConsumerClient{getPropsFunc: propsFunc(nil, errHealthProbe)},
-			expectedBasic:   false,
-			expectedTimeout: time.Second,
-		},
-		{
-			name:            "basic_tier_partition_count",
-			consumer:        &mockConsumerClient{getPropsFunc: propsFunc([]string{"0", "1"}, nil)},
-			expectedBasic:   true,
-			expectedTimeout: basicTierReceiveTimeout,
-		},
-		{
-			name:            "standard_tier_partition_count",
-			consumer:        &mockConsumerClient{getPropsFunc: propsFunc([]string{"0", "1", "2", "3"}, nil)},
-			expectedBasic:   false,
-			expectedTimeout: time.Second,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			client := New(getTestConfigs())
-			client.consumer = tc.consumer
-
-			require.Equal(t, tc.expectedBasic, client.isLikelyBasicTier())
-			require.Equal(t, tc.expectedTimeout, client.getReceiveTimeout())
-		})
-	}
-}
-
 func TestPublish(t *testing.T) {
 	testCases := []struct {
 		name          string

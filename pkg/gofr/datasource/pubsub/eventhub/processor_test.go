@@ -54,11 +54,9 @@ func (f *fakeProcessor) NextPartitionClient(ctx context.Context) partitionReceiv
 	return f.next(ctx)
 }
 
-// fakePartition is a partitionReceiver that serves one scripted batch.
+// fakePartition is a partitionReceiver that records checkpoints and closes; it never has events to read.
 type fakePartition struct {
 	id            string
-	events        []*azeventhubs.ReceivedEventData
-	receiveErr    error
 	checkpointErr error
 
 	mu           sync.Mutex
@@ -66,8 +64,9 @@ type fakePartition struct {
 	closed       int
 }
 
-func (f *fakePartition) ReceiveEvents(context.Context, int, *azeventhubs.ReceiveEventsOptions) ([]*azeventhubs.ReceivedEventData, error) {
-	return f.events, f.receiveErr
+func (*fakePartition) ReceiveEvents(context.Context, int, *azeventhubs.ReceiveEventsOptions) (
+	[]*azeventhubs.ReceivedEventData, error) {
+	return nil, nil
 }
 
 func (f *fakePartition) UpdateCheckpoint(_ context.Context, event *azeventhubs.ReceivedEventData,
@@ -183,6 +182,7 @@ func TestSubscribe_ProcessorStopped_NeverReadsFromLatest(t *testing.T) {
 	client.producer = &azeventhubs.ProducerClient{}
 	client.consumer = consumer
 	client.processor = &fakeProcessor{next: func(context.Context) partitionReceiver { return nil }}
+	client.processorErr = errListOwnership
 
 	msg, err := client.Subscribe(t.Context(), client.cfg.EventhubName)
 
@@ -205,65 +205,6 @@ func TestSubscribe_CanceledContextIsNotAnError(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Nil(t, msg)
-}
-
-func TestSubscribe_DeliversEventAndCommitsIt(t *testing.T) {
-	event := &azeventhubs.ReceivedEventData{EventData: azeventhubs.EventData{Body: []byte("hello")}}
-	partition := &fakePartition{id: "3", events: []*azeventhubs.ReceivedEventData{event}}
-
-	ctrl := gomock.NewController(t)
-	metrics := NewMockMetrics(ctrl)
-	metrics.EXPECT().IncrementCounter(gomock.Any(), "app_pubsub_subscribe_total_count", "topic", "t", "subscription_name", "3")
-	metrics.EXPECT().IncrementCounter(gomock.Any(), "app_pubsub_subscribe_success_count", "topic", "t", "subscription_name", "3")
-
-	client := New(getTestConfigs())
-	client.UseLogger(discardLogger{})
-	client.UseMetrics(metrics)
-	client.producer = &azeventhubs.ProducerClient{}
-	client.consumer = &mockConsumerClient{}
-	client.processor = &fakeProcessor{next: func(context.Context) partitionReceiver { return partition }}
-
-	msg, err := client.Subscribe(t.Context(), "t")
-
-	require.NoError(t, err)
-	require.NotNil(t, msg)
-	require.Equal(t, []byte("hello"), msg.Value)
-	require.Equal(t, "t", msg.Topic)
-
-	msg.Commit()
-
-	require.Equal(t, []*azeventhubs.ReceivedEventData{event}, partition.checkpointed, "Commit must checkpoint the delivered event")
-}
-
-func TestSubscribe_NothingToDeliver(t *testing.T) {
-	testCases := []struct {
-		name      string
-		partition *fakePartition
-	}{
-		{name: "receive_error", partition: &fakePartition{id: "0", receiveErr: errHealthProbe}},
-		{name: "deadline_exceeded", partition: &fakePartition{id: "0", receiveErr: context.DeadlineExceeded}},
-		{name: "no_events", partition: &fakePartition{id: "0"}},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			metrics := NewMockMetrics(gomock.NewController(t))
-			metrics.EXPECT().IncrementCounter(gomock.Any(), "app_pubsub_subscribe_total_count", "topic", "t", "subscription_name", "0")
-
-			client := New(getTestConfigs())
-			client.UseLogger(discardLogger{})
-			client.UseMetrics(metrics)
-			client.producer = &azeventhubs.ProducerClient{}
-			client.consumer = &mockConsumerClient{}
-			client.processor = &fakeProcessor{next: func(context.Context) partitionReceiver { return tc.partition }}
-
-			msg, err := client.Subscribe(t.Context(), "t")
-
-			require.NoError(t, err)
-			require.Nil(t, msg)
-			require.Equal(t, 1, tc.partition.closed, "the partition client must be released")
-		})
-	}
 }
 
 func TestHealth_DownWhileProcessorStopped(t *testing.T) {

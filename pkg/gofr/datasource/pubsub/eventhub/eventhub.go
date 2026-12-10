@@ -12,7 +12,6 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container"
 	"go.opentelemetry.io/otel/trace"
 	"gofr.dev/pkg/gofr/datasource"
-	"gofr.dev/pkg/gofr/datasource/pubsub"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -29,10 +28,8 @@ var (
 )
 
 const (
-	defaultQueryTimeout     = 30 * time.Second
-	eventHubPropsTimeout    = 2 * time.Second
-	basicTierMaxPartitions  = 2
-	basicTierReceiveTimeout = 3 * time.Second
+	defaultQueryTimeout  = 30 * time.Second
+	eventHubPropsTimeout = 2 * time.Second
 
 	// healthProbeKey names the single in-flight probe. There is only ever one per client, so the
 	// key is constant; it exists only because singleflight is keyed by design.
@@ -92,6 +89,14 @@ type Client struct {
 	wait     func(ctx context.Context, d time.Duration) bool
 	now      func() time.Time
 	stopWait time.Duration
+	// deliveries carries events from the goroutines reading the partitions to Subscribe. It is
+	// unbuffered: a partition is read only as fast as its handler returns.
+	deliveries chan *delivery
+	// deliveryMu guards inflight and retries. inflight maps a subscription (topic) to the event it
+	// is handling; retries holds, per subscription, the channel a failed event is handed back on.
+	deliveryMu sync.Mutex
+	inflight   map[string]*delivery
+	retries    map[string]chan *delivery
 	// a checkpoint is being called while committing the event received from the event.
 	checkPoint *checkpoints.BlobStore
 	// processorCtx is being stored such that to gracefully shutting down the application.
@@ -113,7 +118,10 @@ type Client struct {
 //nolint:gocritic // cfg is a configuration struct.
 func New(cfg Config) *Client {
 	return &Client{
-		cfg: cfg,
+		cfg:        cfg,
+		deliveries: make(chan *delivery),
+		inflight:   make(map[string]*delivery),
+		retries:    make(map[string]chan *delivery),
 	}
 }
 
@@ -259,122 +267,6 @@ func (c *Client) Connect() {
 	c.startProcessor(processor)
 
 	c.logger.Debug("Event Hub client initialization complete")
-}
-
-// Subscribe returns the next event the processor hands out. While the processor is stopped it
-// returns errProcessorStopped rather than reading around the checkpoint store: the supervisor is
-// re-creating the processor, and reading from the latest position instead would skip events.
-func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, error) {
-	proc := c.currentProcessor()
-
-	if c.producer == nil || c.consumer == nil || proc == nil {
-		return nil, errClientNotConnected
-	}
-
-	partitionClient := proc.NextPartitionClient(ctx)
-	if partitionClient == nil {
-		if ctx.Err() != nil {
-			return nil, nil
-		}
-
-		return nil, c.processorStoppedError()
-	}
-
-	return c.processEventsFromPartitionClient(ctx, topic, partitionClient)
-}
-
-// processEventsFromPartitionClient processes events using the processor partition client.
-func (c *Client) processEventsFromPartitionClient(ctx context.Context, topic string,
-	partitionClient partitionReceiver) (*pubsub.Message, error) {
-	defer closePartitionResources(ctx, partitionClient)
-
-	timeout := c.getReceiveTimeout()
-
-	receiveCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	c.metrics.IncrementCounter(ctx, "app_pubsub_subscribe_total_count", "topic", topic, "subscription_name", partitionClient.PartitionID())
-
-	start := time.Now()
-
-	// ReceiveEvents signature: ReceiveEvents(ctx context.Context, count int, options *ReceiveEventsOptions) ([]*ReceivedEventData, error)
-	// Note: ReceiveEventsOptions is nil for default behavior.
-	events, err := partitionClient.ReceiveEvents(receiveCtx, 1, nil)
-	if err != nil {
-		if !errors.Is(err, context.DeadlineExceeded) {
-			c.logger.Debugf("Error receiving events from partition %s: %v", partitionClient.PartitionID(), err)
-		}
-
-		return nil, nil
-	}
-
-	if len(events) == 0 {
-		return nil, nil
-	}
-
-	msg := c.toMessage(ctx, topic, events[0], partitionClient)
-
-	end := time.Since(start)
-	c.logger.Debug(&Log{
-		Mode:          "SUB",
-		MessageValue:  strings.Join(strings.Fields(string(msg.Value)), " "),
-		Topic:         topic,
-		Host:          c.cfg.EventhubName + ":" + c.cfg.ConsumerGroup + ":" + partitionClient.PartitionID(),
-		PubSubBackend: backendName,
-		Time:          end.Microseconds(),
-	})
-
-	c.metrics.IncrementCounter(ctx, "app_pubsub_subscribe_success_count", "topic", topic, "subscription_name", partitionClient.PartitionID())
-
-	return msg, nil
-}
-
-// toMessage wraps a received event. It is the one place that builds a pubsub.Message from an event.
-func (c *Client) toMessage(ctx context.Context, topic string, event *azeventhubs.ReceivedEventData,
-	cp checkpointer) *pubsub.Message {
-	msg := pubsub.NewMessage(ctx)
-	msg.Value = event.Body
-	msg.Committer = &Message{
-		event:     event,
-		processor: cp,
-		logger:    c.logger,
-	}
-	msg.Topic = topic
-	msg.MetaData = event.EventData
-
-	return msg
-}
-
-// getReceiveTimeout returns appropriate timeout based on Event Hub characteristics.
-func (c *Client) getReceiveTimeout() time.Duration {
-	// Check if this might be basic tier by examining partition count
-	if c.isLikelyBasicTier() {
-		return basicTierReceiveTimeout
-	}
-
-	return time.Second
-}
-
-// isLikelyBasicTier detects basic tier characteristics.
-func (c *Client) isLikelyBasicTier() bool {
-	if c.consumer == nil {
-		return false
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), eventHubPropsTimeout)
-	defer cancel()
-
-	props, err := c.consumer.GetEventHubProperties(ctx, nil)
-	if err != nil {
-		return false // Default to standard behavior on error
-	}
-
-	// Basic tier typically has fewer partitions
-	return len(props.PartitionIDs) <= basicTierMaxPartitions
-}
-
-func closePartitionResources(ctx context.Context, partitionClient partitionReceiver) {
-	partitionClient.Close(ctx)
 }
 
 func (c *Client) Publish(ctx context.Context, topic string, message []byte) error {
