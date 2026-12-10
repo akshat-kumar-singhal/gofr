@@ -17,11 +17,14 @@ const (
 	// Subscribe again at once, so without it a failing event would be retried in a tight loop.
 	redeliveryDelay = 2 * time.Second
 
-	// receiveBatchSize is how many events one ReceiveEvents call asks for.
-	receiveBatchSize = 100
+	// receiveBatchSize is how many events one ReceiveEvents call asks for. The SDK's call returns
+	// only when it has that many events or its context ends, so a larger count would hold an event
+	// from a quiet partition back until receiveWindow ends. The SDK prefetches events on the link,
+	// so asking for one at a time costs no throughput: the call returns at once when one is buffered.
+	receiveBatchSize = 1
 
-	// receiveWindow is how long one ReceiveEvents call waits for a full batch. The call returns the
-	// events it has when the window ends, so a quiet partition delivers a partial batch within it.
+	// receiveWindow is how long one ReceiveEvents call waits for an event before the reader checks
+	// whether it should stop and asks again.
 	receiveWindow = time.Second
 
 	// partitionCloseTimeout bounds closing a partition client.

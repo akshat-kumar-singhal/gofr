@@ -514,3 +514,68 @@ func TestSubscribe_CountsAndLabelsTheDeliveredEvent(t *testing.T) {
 	require.Equal(t, []byte("hello"), msg.Value)
 	require.Equal(t, "t", msg.Topic)
 }
+
+// sdkLikePartition behaves like the SDK's partition client: ReceiveEvents returns only once it has
+// count events or its context ends, and then returns what it has.
+type sdkLikePartition struct {
+	fakePartition
+
+	queue []*azeventhubs.ReceivedEventData
+	asked []int
+}
+
+func (s *sdkLikePartition) ReceiveEvents(ctx context.Context, count int, _ *azeventhubs.ReceiveEventsOptions) (
+	[]*azeventhubs.ReceivedEventData, error) {
+	s.mu.Lock()
+	s.asked = append(s.asked, count)
+
+	if len(s.queue) >= count {
+		events := s.queue[:count]
+		s.queue = s.queue[count:]
+
+		s.mu.Unlock()
+
+		return events, nil
+	}
+
+	events := s.queue
+	s.queue = nil
+
+	s.mu.Unlock()
+
+	<-ctx.Done()
+
+	return events, ctx.Err()
+}
+
+func (s *sdkLikePartition) requestedCounts() []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return append([]int(nil), s.asked...)
+}
+
+func TestSubscribe_DeliversEventWithoutWaitingForFullBatch(t *testing.T) {
+	partition := &sdkLikePartition{
+		fakePartition: fakePartition{id: "0"},
+		queue:         []*azeventhubs.ReceivedEventData{eventWith("e1", 1)},
+	}
+
+	var handedOut atomic.Int32
+
+	client := newStreamingClient(t, &handedOut, partition)
+
+	// The receive window is a second, so a Subscribe that has to wait for it misses this deadline.
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+
+	msg, err := client.Subscribe(ctx, "t")
+
+	require.NoError(t, err)
+	require.NotNil(t, msg, "a lone event must be delivered when it arrives, not when the receive window ends")
+	require.Equal(t, []byte("e1"), msg.Value)
+
+	for _, count := range partition.requestedCounts() {
+		require.Equal(t, 1, count, "a larger batch holds an event back until the batch fills or the window ends")
+	}
+}
