@@ -2,7 +2,6 @@ package ftp
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -446,6 +445,9 @@ func TestIsConnLost(t *testing.T) {
 		{desc: "wrapped reset", err: fmt.Errorf("read: %w", syscall.ECONNRESET), exp: true},
 		{desc: "421 reply", err: &textproto.Error{Code: ftp.StatusNotAvailable, Msg: "Timeout."}, exp: true},
 		{desc: "wrapped 421 reply", err: fmt.Errorf("x: %w", &textproto.Error{Code: 421}), exp: true},
+		{desc: "read timeout", err: &net.OpError{Op: "read", Err: os.NewSyscallError("read", syscall.ETIMEDOUT)}, exp: true},
+		{desc: "write host unreachable", err: &net.OpError{Op: "write", Err: os.NewSyscallError("write", syscall.EHOSTUNREACH)}, exp: true},
+		{desc: "refused dial", err: &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}},
 		{desc: "nil", err: nil},
 		{desc: "550 reply", err: errTest550},
 		{desc: "553 reply", err: &textproto.Error{Code: 553, Msg: "denied"}},
@@ -502,5 +504,3 @@ func TestOpen_AfterServerDrop(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(5), info.Size())
 }
-
-var _ = errors.New

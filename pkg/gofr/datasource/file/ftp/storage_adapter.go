@@ -643,7 +643,8 @@ func (s *storageAdapter) list(dirPath string) ([]*ftp.Entry, error) {
 
 // withConn runs op on the shared connection under cmdMu. If op fails because the server dropped
 // the connection, it closes that connection, dials a new one and runs op once more. A failed
-// redial leaves the closed connection in place, so the next call fails fast and dials again.
+// redial leaves the closed connection in place, so the next call dials again. While the host is
+// unreachable each waiting caller dials in turn under cmdMu, so n callers can wait n dial timeouts.
 func (s *storageAdapter) withConn(op func(*ftp.ServerConn) error) error {
 	s.cmdMu.Lock()
 	defer s.cmdMu.Unlock()
@@ -808,15 +809,32 @@ func safeUint64ToInt64(u uint64) int64 {
 }
 
 // isConnLost reports whether err means the server dropped the control connection: the stream
-// ended or was reset, the socket is closed, or the server answered 421 (service not available).
+// ended, the socket is closed, any later read or write on it failed (reset, broken pipe, the
+// timeout of an unanswered keepalive, host or network unreachable), or the server answered 421
+// (service not available). A failed dial is not a lost connection: a refused data-port dial
+// leaves the control connection healthy.
+//
+// A data connection fails the same way, so an upload the server rejects mid-transfer also
+// redials once; the final error is unchanged, it only costs a resend.
 func isConnLost(err error) bool {
 	if err == nil {
 		return false
 	}
 
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
-		errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) {
 		return true
+	}
+
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op != "dial" {
+		return true
+	}
+
+	// The errno check also covers errors that carry no net.OpError.
+	for _, errno := range []error{syscall.EPIPE, syscall.ECONNRESET, syscall.ECONNABORTED, syscall.ETIMEDOUT} {
+		if errors.Is(err, errno) {
+			return true
+		}
 	}
 
 	var reply *textproto.Error
