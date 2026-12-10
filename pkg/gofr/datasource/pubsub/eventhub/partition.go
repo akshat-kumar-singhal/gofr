@@ -225,8 +225,8 @@ func (c *Client) releaseUncommitted(topic string) {
 //
 // While the processor is stopped it returns errProcessorStopped rather than reading around the
 // checkpoint store: the supervisor is re-creating the processor, and reading from the latest
-// position instead would skip events. A call already waiting for an event returns it as soon as
-// the processor stops.
+// position instead would skip events. A call already waiting for an event returns
+// errProcessorStopped as soon as the processor stops.
 //
 // A subscription is a topic: call Subscribe for one topic from one goroutine at a time, as gofr's
 // subscriber does. A failed event is redelivered to the next Subscribe call for the same topic,

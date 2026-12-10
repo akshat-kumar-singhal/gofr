@@ -217,13 +217,15 @@ func TestPartitionPump_ClosesOnOwnershipLost(t *testing.T) {
 
 	require.Equal(t, 1, partition.closeCount(), "a partition the instance no longer owns must be closed exactly once")
 
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
+	// A live context: Subscribe must get past the processor-state check and wait for events.
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
 
 	next, err := client.Subscribe(ctx, "t")
 
 	require.NoError(t, err, "losing a partition is not a Subscribe error")
 	require.Nil(t, next)
+	require.Error(t, ctx.Err(), "Subscribe must have waited for its context, not returned early")
 }
 
 func TestPartitionPump_KeepsReadingAfterReceiveDeadline(t *testing.T) {

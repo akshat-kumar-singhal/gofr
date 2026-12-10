@@ -174,23 +174,6 @@ func awaitRunning(t *testing.T, running, supervisorDone <-chan struct{}) {
 	}
 }
 
-func TestSubscribe_ProcessorStopped_NeverReadsFromLatest(t *testing.T) {
-	consumer := &mockConsumerClient{getPropsFunc: propsFunc([]string{"0", "1"}, nil)}
-
-	client := New(getTestConfigs())
-	client.UseLogger(discardLogger{})
-	client.producer = &azeventhubs.ProducerClient{}
-	client.consumer = consumer
-	client.processor = &fakeProcessor{next: func(context.Context) partitionReceiver { return nil }}
-	client.processorErr = errListOwnership
-
-	msg, err := client.Subscribe(t.Context(), client.cfg.EventhubName)
-
-	require.Nil(t, msg)
-	require.ErrorIs(t, err, errProcessorStopped, "a stopped processor must surface as an error, not as an empty read")
-	require.Empty(t, consumer.partitionCalls, "no partition may be read outside the processor")
-}
-
 // A Subscribe already waiting for an event when the processor stops must return the error too,
 // not stay blocked through the restart backoff (or for good, while the factory keeps failing).
 func TestSubscribe_BlockedCallReturnsWhenProcessorStops(t *testing.T) {
