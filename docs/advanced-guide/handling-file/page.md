@@ -53,6 +53,8 @@ func main() {
 > - each `ReadAt` call opens one more connection while it runs, even though the file is already open (`Seek` replaces the file's connection, so it doesn't add one).
 >
 > So the FTP account needs to allow 1 session, plus one per open file, plus one per `ReadAt` running at the same time; an open file that is read with `ReadAt` needs 3. On a server that limits a user (or an IP address) to fewer sessions, the read that goes over the limit fails with a connection or login error, for example vsftpd's `421 There are too many connections from your internet address`. Raise the limit (`max_per_ip` / `max_clients` in vsftpd) or use an account without one.
+>
+> If the FTP server closes the connection GoFr keeps (an idle timeout, a server restart, a network drop), the next operation that uses it opens a new connection and runs once more, so the store recovers without a restart. While the server cannot be reached, each operation returns the connection error and the next one tries to connect again.
 
 ### SFTP file-store
 

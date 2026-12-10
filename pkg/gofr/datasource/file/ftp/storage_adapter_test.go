@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1074,22 +1075,17 @@ func TestStorageAdapter_ClosedConnection(t *testing.T) {
 	server, tmpDir, cleanup := setupTestFTPServer(t)
 	defer cleanup()
 
-	createTestFile(t, tmpDir, "file.txt", []byte("data"))
-
 	tests := []struct {
-		desc   string
-		call   func(s *storageAdapter) error
-		expMsg string
+		desc string
+		call func(s *storageAdapter) error
 	}{
 		{
-			desc:   "DeleteObject",
-			call:   func(s *storageAdapter) error { return s.DeleteObject(t.Context(), "file.txt") },
-			expMsg: `failed to delete object "file.txt"`,
+			desc: "DeleteObject",
+			call: func(s *storageAdapter) error { return s.DeleteObject(t.Context(), "file.txt") },
 		},
 		{
-			desc:   "CopyObject",
-			call:   func(s *storageAdapter) error { return s.CopyObject(t.Context(), "file.txt", "copy.txt") },
-			expMsg: `failed to read source object "file.txt"`,
+			desc: "CopyObject",
+			call: func(s *storageAdapter) error { return s.CopyObject(t.Context(), "file.txt", "copy.txt") },
 		},
 		{
 			desc: "StatObject",
@@ -1097,7 +1093,6 @@ func TestStorageAdapter_ClosedConnection(t *testing.T) {
 				_, err := s.StatObject(t.Context(), "file.txt")
 				return err
 			},
-			expMsg: `failed to get object attrs for "file.txt"`,
 		},
 		{
 			desc: "ListObjects",
@@ -1105,7 +1100,6 @@ func TestStorageAdapter_ClosedConnection(t *testing.T) {
 				_, err := s.ListObjects(t.Context(), "dir")
 				return err
 			},
-			expMsg: `failed to list objects with prefix "dir"`,
 		},
 		{
 			desc: "ListDir",
@@ -1113,7 +1107,6 @@ func TestStorageAdapter_ClosedConnection(t *testing.T) {
 				_, _, err := s.ListDir(t.Context(), "dir")
 				return err
 			},
-			expMsg: `failed to list directory "dir"`,
 		},
 		{
 			desc: "writer Close",
@@ -1124,7 +1117,6 @@ func TestStorageAdapter_ClosedConnection(t *testing.T) {
 
 				return w.Close()
 			},
-			expMsg: `failed to create writer for "new.txt"`,
 		},
 	}
 
@@ -1134,9 +1126,12 @@ func TestStorageAdapter_ClosedConnection(t *testing.T) {
 			require.NoError(t, adapter.Connect(t.Context()))
 			require.NoError(t, adapter.conn.Quit())
 
+			// The connection the client closed is replaced by the operation, which then succeeds.
+			createTestFile(t, tmpDir, "file.txt", []byte("data"))
+
 			err := tc.call(adapter)
 
-			require.ErrorContains(t, err, tc.expMsg)
+			require.NoError(t, err)
 		})
 	}
 }
@@ -1312,10 +1307,23 @@ func TestStorageAdapter_ReaderDialFails(t *testing.T) {
 func startFakeFTPServer(t *testing.T, replies map[string]string) int {
 	t.Helper()
 
+	port, _ := startFakeFTPServerSeq(t, []map[string]string{replies})
+
+	return port
+}
+
+// startFakeFTPServerSeq is startFakeFTPServer with one reply map per connection: connection i
+// uses replies[min(i, len-1)]. A reply that starts with 421 is followed by the server closing
+// the connection. It also returns a func that reports how many connections were accepted.
+func startFakeFTPServerSeq(t *testing.T, replies []map[string]string) (port int, accepted func() int) {
+	t.Helper()
+
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
 	t.Cleanup(func() { _ = ln.Close() })
+
+	var count atomic.Int32
 
 	go func() {
 		for {
@@ -1324,14 +1332,16 @@ func startFakeFTPServer(t *testing.T, replies map[string]string) int {
 				return
 			}
 
-			go serveFakeFTP(conn, replies)
+			i := min(int(count.Add(1))-1, len(replies)-1)
+
+			go serveFakeFTP(conn, replies[i])
 		}
 	}()
 
 	addr, ok := ln.Addr().(*net.TCPAddr)
 	require.True(t, ok)
 
-	return addr.Port
+	return addr.Port, func() int { return int(count.Load()) }
 }
 
 func serveFakeFTP(conn net.Conn, replies map[string]string) {
@@ -1354,6 +1364,10 @@ func serveFakeFTP(conn net.Conn, replies map[string]string) {
 		}
 
 		_, _ = io.WriteString(conn, reply+"\r\n")
+
+		if strings.HasPrefix(reply, "421") {
+			return
+		}
 	}
 }
 

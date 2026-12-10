@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/textproto"
 	"os"
 	"path"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/jlaffaye/ftp"
@@ -267,16 +269,14 @@ func (s *storageAdapter) NewWriter(_ context.Context, name string) io.WriteClose
 		return &failWriter{err: errEmptyObjectName}
 	}
 
-	conn, err := s.serverConn()
-	if err != nil {
+	if _, err := s.serverConn(); err != nil {
 		return &failWriter{err: err}
 	}
 
 	objectPath := s.buildPath(name)
 
 	return &ftpWriter{
-		conn:       conn,
-		cmdMu:      &s.cmdMu,
+		adapter:    s,
 		objectPath: objectPath,
 		buffer:     &bytes.Buffer{},
 	}
@@ -284,8 +284,7 @@ func (s *storageAdapter) NewWriter(_ context.Context, name string) io.WriteClose
 
 // ftpWriter buffers writes and uploads on Close.
 type ftpWriter struct {
-	conn       *ftp.ServerConn
-	cmdMu      *sync.Mutex // the adapter's cmdMu, held while Close uploads on conn
+	adapter    *storageAdapter // Close resolves the connection through it, so a redial is picked up
 	objectPath string
 	buffer     *bytes.Buffer
 	closed     atomic.Bool
@@ -304,10 +303,11 @@ func (fw *ftpWriter) Close() error {
 		return nil
 	}
 
-	fw.cmdMu.Lock()
-	defer fw.cmdMu.Unlock()
-
-	if err := fw.conn.Stor(fw.objectPath, fw.buffer); err != nil {
+	// Stor drains its reader, so each attempt gets a fresh reader over the whole buffer.
+	err := fw.adapter.withConn(func(conn *ftp.ServerConn) error {
+		return conn.Stor(fw.objectPath, bytes.NewReader(fw.buffer.Bytes()))
+	})
+	if err != nil {
 		return fmt.Errorf("%w for %q: %w", errFailedToCreateWriter, fw.objectPath, err)
 	}
 
@@ -338,17 +338,16 @@ func (s *storageAdapter) DeleteObject(_ context.Context, name string) error {
 		return errEmptyObjectName
 	}
 
-	conn, err := s.serverConn()
-	if err != nil {
+	if _, err := s.serverConn(); err != nil {
 		return err
 	}
 
-	s.cmdMu.Lock()
-	defer s.cmdMu.Unlock()
-
 	objectPath := s.buildPath(name)
 
-	if err := conn.Delete(objectPath); err != nil {
+	// If the connection drops after the server ran DELE but before its reply, the retry gets 550
+	// and reports the object as not found.
+	err := s.withConn(func(conn *ftp.ServerConn) error { return conn.Delete(objectPath) })
+	if err != nil {
 		if isFTPNotFoundError(err) {
 			return fmt.Errorf("%w %q: %w", errObjectNotFound, name, err)
 		}
@@ -369,14 +368,15 @@ func (s *storageAdapter) CopyObject(_ context.Context, source, dest string) erro
 		return errSameSourceAndDest
 	}
 
-	conn, err := s.serverConn()
-	if err != nil {
+	if _, err := s.serverConn(); err != nil {
 		return err
 	}
 
-	s.cmdMu.Lock()
-	defer s.cmdMu.Unlock()
+	return s.withConn(func(conn *ftp.ServerConn) error { return s.copyOn(conn, source, dest) })
+}
 
+// copyOn copies source to dest through conn. The caller must hold cmdMu.
+func (s *storageAdapter) copyOn(conn *ftp.ServerConn, source, dest string) error {
 	// Read source file
 	sourcePath := s.buildPath(source)
 
@@ -417,18 +417,20 @@ func (s *storageAdapter) StatObject(_ context.Context, name string) (*file.Objec
 		return nil, errEmptyObjectName
 	}
 
-	conn, err := s.serverConn()
-	if err != nil {
+	if _, err := s.serverConn(); err != nil {
 		return nil, err
 	}
 
 	trimmed := strings.TrimSuffix(name, "/")
 	objectPath := s.buildPath(trimmed)
 
-	s.cmdMu.Lock()
-	entry, err := statEntry(conn, objectPath)
-	s.cmdMu.Unlock()
+	var entry *ftp.Entry
 
+	err := s.withConn(func(conn *ftp.ServerConn) (statErr error) {
+		entry, statErr = statEntry(conn, objectPath)
+
+		return statErr
+	})
 	if err != nil {
 		if isFTPNotFoundError(err) || errors.Is(err, errObjectNotFound) {
 			return nil, fmt.Errorf("%w %q: %w", errObjectNotFound, name, err)
@@ -463,7 +465,8 @@ func statEntry(conn *ftp.ServerConn, objectPath string) (*ftp.Entry, error) {
 		return entry, nil
 	}
 
-	if isFTPNotFoundError(err) {
+	// A lost connection would fail the parent listing too, so hand it back for withConn to redial.
+	if isFTPNotFoundError(err) || isConnLost(err) {
 		return nil, err
 	}
 
@@ -538,38 +541,41 @@ func statHiddenFile(conn *ftp.ServerConn, clean, base string) (*ftp.Entry, error
 // makeDir creates the directory with MKD. A directory that already exists is not an error,
 // so concurrent callers and MkdirAll over existing parents succeed; a file with that name is.
 func (s *storageAdapter) makeDir(_ context.Context, name string) error {
-	conn, err := s.serverConn()
-	if err != nil {
+	if _, err := s.serverConn(); err != nil {
 		return err
 	}
 
 	dirPath := s.buildPath(name)
 
-	s.cmdMu.Lock()
-	defer s.cmdMu.Unlock()
+	// MKD and the check after it are one operation, so a retried MKD whose first reply was lost
+	// is refused, and the check then finds the directory it created.
+	return s.withConn(func(conn *ftp.ServerConn) error {
+		mkdErr := conn.MakeDir(dirPath)
+		if mkdErr == nil || isConnLost(mkdErr) {
+			return mkdErr
+		}
 
-	mkdErr := conn.MakeDir(dirPath)
-	if mkdErr == nil {
+		// MKD is refused for an existing path too, so ask the server what is there.
+		entry, err := statEntry(conn, dirPath)
+		if err != nil {
+			if isConnLost(err) {
+				return err
+			}
+
+			return fmt.Errorf("%w %q: %w", errFailedToMakeDir, name, mkdErr)
+		}
+
+		if entry.Type != ftp.EntryTypeFolder {
+			return fmt.Errorf("%w: %q", errNotADirectory, name)
+		}
+
 		return nil
-	}
-
-	// MKD is refused for an existing path too, so ask the server what is there.
-	entry, err := statEntry(conn, dirPath)
-	if err != nil {
-		return fmt.Errorf("%w %q: %w", errFailedToMakeDir, name, mkdErr)
-	}
-
-	if entry.Type != ftp.EntryTypeFolder {
-		return fmt.Errorf("%w: %q", errNotADirectory, name)
-	}
-
-	return nil
+	})
 }
 
 // ListObjects lists all objects with the given prefix.
 func (s *storageAdapter) ListObjects(_ context.Context, prefix string) ([]string, error) {
-	conn, err := s.serverConn()
-	if err != nil {
+	if _, err := s.serverConn(); err != nil {
 		return nil, err
 	}
 
@@ -580,7 +586,7 @@ func (s *storageAdapter) ListObjects(_ context.Context, prefix string) ([]string
 		dirPath = s.cfg.RemoteDir
 	}
 
-	entries, err := s.list(conn, dirPath)
+	entries, err := s.list(dirPath)
 	if err != nil {
 		if isFTPNotFoundError(err) {
 			return []string{}, nil // Return empty list for non-existent directories
@@ -608,14 +614,13 @@ func (s *storageAdapter) ListObjects(_ context.Context, prefix string) ([]string
 
 // ListDir lists objects and prefixes (directories) under the given prefix.
 func (s *storageAdapter) ListDir(_ context.Context, prefix string) ([]file.ObjectInfo, []string, error) {
-	conn, err := s.serverConn()
-	if err != nil {
+	if _, err := s.serverConn(); err != nil {
 		return nil, nil, err
 	}
 
 	dirPath := s.resolveDirPath(prefix)
 
-	entries, err := s.list(conn, dirPath)
+	entries, err := s.list(dirPath)
 	if err != nil {
 		return s.handleListError(err, prefix)
 	}
@@ -623,12 +628,49 @@ func (s *storageAdapter) ListDir(_ context.Context, prefix string) ([]file.Objec
 	return s.processEntries(entries, prefix)
 }
 
-// list runs LIST on the shared connection under cmdMu.
-func (s *storageAdapter) list(conn *ftp.ServerConn, dirPath string) ([]*ftp.Entry, error) {
+// list runs LIST on the shared connection.
+func (s *storageAdapter) list(dirPath string) ([]*ftp.Entry, error) {
+	var entries []*ftp.Entry
+
+	err := s.withConn(func(conn *ftp.ServerConn) (listErr error) {
+		entries, listErr = conn.List(dirPath)
+
+		return listErr
+	})
+
+	return entries, err
+}
+
+// withConn runs op on the shared connection under cmdMu. If op fails because the server dropped
+// the connection, it closes that connection, dials a new one and runs op once more. A failed
+// redial leaves the closed connection in place, so the next call fails fast and dials again.
+func (s *storageAdapter) withConn(op func(*ftp.ServerConn) error) error {
 	s.cmdMu.Lock()
 	defer s.cmdMu.Unlock()
 
-	return conn.List(dirPath)
+	// Read after taking cmdMu, so a caller that waited sees the connection another one replaced.
+	conn, err := s.serverConn()
+	if err != nil {
+		return err
+	}
+
+	err = op(conn)
+	if !isConnLost(err) {
+		return err
+	}
+
+	_ = conn.Quit()
+
+	fresh, dialErr := s.dial()
+	if dialErr != nil {
+		return errors.Join(err, dialErr)
+	}
+
+	s.mu.Lock()
+	s.conn = fresh
+	s.mu.Unlock()
+
+	return op(fresh)
 }
 
 // resolveDirPath resolves the directory path for listing.
@@ -763,4 +805,21 @@ func safeUint64ToInt64(u uint64) int64 {
 	}
 
 	return int64(u)
+}
+
+// isConnLost reports whether err means the server dropped the control connection: the stream
+// ended or was reset, the socket is closed, or the server answered 421 (service not available).
+func isConnLost(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) {
+		return true
+	}
+
+	var reply *textproto.Error
+
+	return errors.As(err, &reply) && reply.Code == ftp.StatusNotAvailable
 }
