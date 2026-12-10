@@ -226,6 +226,10 @@ func (c *Client) releaseUncommitted(topic string) {
 // checkpoint store: the supervisor is re-creating the processor, and reading from the latest
 // position instead would skip events. A call already waiting for an event returns it as soon as
 // the processor stops.
+//
+// A subscription is a topic: call Subscribe for one topic from one goroutine at a time, as gofr's
+// subscriber does. A failed event is redelivered to the next Subscribe call for the same topic,
+// so two concurrent callers on one topic could both receive it.
 func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, error) {
 	if c.producer == nil || c.consumer == nil || c.currentProcessor() == nil {
 		return nil, errClientNotConnected
