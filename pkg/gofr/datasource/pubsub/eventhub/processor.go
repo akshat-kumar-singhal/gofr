@@ -131,7 +131,7 @@ func (c *Client) superviseProcessor(ctx context.Context, proc eventProcessor) {
 	failures := 0
 
 	for proc != nil {
-		c.setProcessorErr(nil)
+		stopped := c.beginRun()
 
 		// The partition readers live exactly as long as this processor's Run: they close their clients
 		// when it returns, and the next processor gets readers of its own.
@@ -159,7 +159,7 @@ func (c *Client) superviseProcessor(ctx context.Context, proc eventProcessor) {
 			err = errProcessorExited
 		}
 
-		c.setProcessorErr(err)
+		c.endRun(stopped, err)
 		c.logger.Errorf("error occurred while running processor %v", err)
 
 		<-readersDone
@@ -213,6 +213,35 @@ func (c *Client) setProcessorErr(err error) {
 	c.processorMu.Lock()
 	c.processorErr = err
 	c.processorMu.Unlock()
+}
+
+// beginRun marks a processor as running and returns the channel endRun closes when it fails.
+func (c *Client) beginRun() chan struct{} {
+	stopped := make(chan struct{})
+
+	c.processorMu.Lock()
+	c.processorErr = nil
+	c.processorStopped = stopped
+	c.processorMu.Unlock()
+
+	return stopped
+}
+
+// endRun records why the running processor stopped and wakes every Subscribe waiting on it.
+func (c *Client) endRun(stopped chan struct{}, err error) {
+	c.processorMu.Lock()
+	c.processorErr = err
+	close(stopped)
+	c.processorMu.Unlock()
+}
+
+// processorState is why the processor is stopped (nil while it runs) and the channel that is
+// closed when the running one stops, read together so a stop between the two is never missed.
+func (c *Client) processorState() (failure error, stopped <-chan struct{}) {
+	c.processorMu.RLock()
+	defer c.processorMu.RUnlock()
+
+	return c.processorErr, c.processorStopped
 }
 
 // processorFailure is why the processor is stopped, or nil while it is running.

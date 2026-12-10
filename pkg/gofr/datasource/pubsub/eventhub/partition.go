@@ -224,7 +224,8 @@ func (c *Client) releaseUncommitted(topic string) {
 //
 // While the processor is stopped it returns errProcessorStopped rather than reading around the
 // checkpoint store: the supervisor is re-creating the processor, and reading from the latest
-// position instead would skip events.
+// position instead would skip events. A call already waiting for an event returns it as soon as
+// the processor stops.
 func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, error) {
 	if c.producer == nil || c.consumer == nil || c.currentProcessor() == nil {
 		return nil, errClientNotConnected
@@ -236,7 +237,8 @@ func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, 
 		return nil, nil
 	}
 
-	if c.processorFailure() != nil {
+	failure, stopped := c.processorState()
+	if failure != nil {
 		return nil, c.processorStoppedError()
 	}
 
@@ -247,6 +249,8 @@ func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, 
 	select {
 	case d = <-c.deliveries:
 	case d = <-c.retryChannel(topic):
+	case <-stopped:
+		return nil, c.processorStoppedError()
 	case <-ctx.Done():
 		return nil, nil
 	}

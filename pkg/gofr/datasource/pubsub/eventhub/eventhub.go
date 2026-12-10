@@ -80,7 +80,10 @@ type Client struct {
 	processor eventProcessor
 	// processorErr is why the processor last stopped; nil while a processor is running.
 	processorErr error
-	processorMu  sync.RWMutex
+	// processorStopped is closed when the current processor's Run fails, so a Subscribe waiting
+	// for an event returns. Each run gets a new one; it is set together with processorErr.
+	processorStopped chan struct{}
+	processorMu      sync.RWMutex
 	// newProcessor builds a fresh processor: a stopped SDK Processor cannot be run again.
 	newProcessor func() (eventProcessor, error)
 	// processorDone is closed when the supervisor has returned.

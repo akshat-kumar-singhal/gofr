@@ -191,6 +191,51 @@ func TestSubscribe_ProcessorStopped_NeverReadsFromLatest(t *testing.T) {
 	require.Empty(t, consumer.partitionCalls, "no partition may be read outside the processor")
 }
 
+// A Subscribe already waiting for an event when the processor stops must return the error too,
+// not stay blocked through the restart backoff (or for good, while the factory keeps failing).
+func TestSubscribe_BlockedCallReturnsWhenProcessorStops(t *testing.T) {
+	fail := make(chan struct{})
+
+	client := newSupervisedClient(t, scriptedFactory(&atomic.Int32{}))
+	client.producer = newTestProducer(t)
+	// The restart wait parks until Close, so the processor stays stopped.
+	client.wait = func(ctx context.Context, _ time.Duration) bool {
+		<-ctx.Done()
+
+		return false
+	}
+
+	client.startProcessor(&fakeProcessor{run: func(ctx context.Context) error {
+		select {
+		case <-fail:
+			return errListOwnership
+		case <-ctx.Done():
+			return nil
+		}
+	}})
+	t.Cleanup(func() { _ = client.Close() })
+
+	result := make(chan error, 1)
+
+	go func() {
+		_, err := client.Subscribe(t.Context(), client.cfg.EventhubName)
+		result <- err
+	}()
+
+	require.Never(t, func() bool { return len(result) > 0 }, 100*time.Millisecond, 10*time.Millisecond,
+		"Subscribe must wait while the processor runs and has no event")
+
+	close(fail)
+
+	select {
+	case err := <-result:
+		require.ErrorIs(t, err, errProcessorStopped)
+		require.ErrorIs(t, err, errListOwnership)
+	case <-time.After(subscribeBackstop):
+		t.Fatal("Subscribe stayed blocked after the processor stopped")
+	}
+}
+
 func TestSubscribe_CanceledContextIsNotAnError(t *testing.T) {
 	client := New(getTestConfigs())
 	client.UseLogger(discardLogger{})
