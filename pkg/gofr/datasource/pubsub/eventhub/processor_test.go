@@ -483,3 +483,22 @@ func TestSubscribe_StoppedErrorCarriesTheCause(t *testing.T) {
 	require.ErrorIs(t, err, errProcessorStopped)
 	require.ErrorIs(t, err, errListOwnership)
 }
+
+// A Subscribe that runs right after startProcessor must already have a channel to wait on, or a
+// processor that fails at once would leave it blocked for good.
+func TestStartProcessor_MarksRunningBeforeItReturns(t *testing.T) {
+	client := newSupervisedClient(t, scriptedFactory(&atomic.Int32{}))
+	client.wait = func(ctx context.Context, _ time.Duration) bool {
+		<-ctx.Done()
+
+		return false
+	}
+
+	client.startProcessor(&fakeProcessor{})
+	t.Cleanup(func() { _ = client.Close() })
+
+	stopped, failure := client.processorState()
+
+	require.NoError(t, failure)
+	require.NotNil(t, stopped, "the first run must be registered before startProcessor returns")
+}

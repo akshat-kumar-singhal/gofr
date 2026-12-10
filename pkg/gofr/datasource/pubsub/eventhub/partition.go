@@ -98,7 +98,8 @@ func (c *Client) readPartition(ctx context.Context, partitionClient partitionRec
 	for ctx.Err() == nil {
 		receiveCtx, cancel := context.WithTimeout(ctx, receiveWindow)
 
-		// The events a call returns together with a deadline error are real and are delivered first.
+		// The SDK returns either events or an error, never both. Delivering events before looking at
+		// err keeps the loop correct for a receiver that returns both.
 		events, err := partitionClient.ReceiveEvents(receiveCtx, receiveBatchSize, nil)
 
 		cancel()
@@ -241,7 +242,7 @@ func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, 
 		return nil, nil
 	}
 
-	failure, stopped := c.processorState()
+	stopped, failure := c.processorState()
 	if failure != nil {
 		return nil, c.processorStoppedError()
 	}

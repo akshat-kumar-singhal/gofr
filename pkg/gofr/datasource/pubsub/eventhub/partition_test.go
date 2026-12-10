@@ -84,8 +84,9 @@ func eventWith(body string, seq int64) *azeventhubs.ReceivedEventData {
 	return &azeventhubs.ReceivedEventData{EventData: azeventhubs.EventData{Body: []byte(body)}, SequenceNumber: seq}
 }
 
-// handOut returns a NextPartitionClient that hands each client out once and then reports none, the
-// way the SDK does between load-balancing ticks. handedOut counts the clients given out.
+// handOut returns a NextPartitionClient that hands each client out once and then reports none. The
+// SDK's call blocks until a client is due and returns nil only when its context ends or the
+// processor closes; returning at once keeps the fake simple. handedOut counts the clients given out.
 func handOut(handedOut *atomic.Int32, clients ...partitionReceiver) func(context.Context) partitionReceiver {
 	var (
 		mu   sync.Mutex
@@ -516,7 +517,8 @@ func TestSubscribe_CountsAndLabelsTheDeliveredEvent(t *testing.T) {
 }
 
 // sdkLikePartition behaves like the SDK's partition client: ReceiveEvents returns only once it has
-// count events or its context ends, and then returns what it has.
+// count events or its context ends, and then returns the events it has, or only the context's error
+// when it has none.
 type sdkLikePartition struct {
 	fakePartition
 
@@ -545,7 +547,11 @@ func (s *sdkLikePartition) ReceiveEvents(ctx context.Context, count int, _ *azev
 
 	<-ctx.Done()
 
-	return events, ctx.Err()
+	if len(events) > 0 {
+		return events, nil
+	}
+
+	return nil, ctx.Err()
 }
 
 func (s *sdkLikePartition) requestedCounts() []int {

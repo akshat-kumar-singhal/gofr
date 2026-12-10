@@ -117,21 +117,27 @@ func (c *Client) startProcessor(first eventProcessor) {
 	c.processorCtx = cancel
 	c.processorDone = done
 
+	// The first run is registered here, not in the goroutine, so a Subscribe that follows at once
+	// already has a stop channel to wait on.
+	stopped := c.beginRun()
+
 	go func() {
 		defer close(done)
 
-		c.superviseProcessor(ctx, first)
+		c.superviseProcessor(ctx, first, stopped)
 	}()
 }
 
 // superviseProcessor runs the processor and, whenever Run returns while ctx is live, replaces it with
 // a new one after a backoff. The SDK stops a processor for good when one load-balance tick fails
 // (for example a storage error), and a stopped Processor cannot be run again.
-func (c *Client) superviseProcessor(ctx context.Context, proc eventProcessor) {
+func (c *Client) superviseProcessor(ctx context.Context, proc eventProcessor, stopped chan struct{}) {
 	failures := 0
 
 	for proc != nil {
-		stopped := c.beginRun()
+		if stopped == nil {
+			stopped = c.beginRun()
+		}
 
 		// The partition readers live exactly as long as this processor's Run: they close their clients
 		// when it returns, and the next processor gets readers of its own.
@@ -161,6 +167,8 @@ func (c *Client) superviseProcessor(ctx context.Context, proc eventProcessor) {
 
 		c.endRun(stopped, err)
 		c.logger.Errorf("error occurred while running processor %v", err)
+
+		stopped = nil
 
 		<-readersDone
 
@@ -231,17 +239,18 @@ func (c *Client) beginRun() chan struct{} {
 func (c *Client) endRun(stopped chan struct{}, err error) {
 	c.processorMu.Lock()
 	c.processorErr = err
+
 	close(stopped)
 	c.processorMu.Unlock()
 }
 
-// processorState is why the processor is stopped (nil while it runs) and the channel that is
-// closed when the running one stops, read together so a stop between the two is never missed.
-func (c *Client) processorState() (failure error, stopped <-chan struct{}) {
+// processorState is the channel that is closed when the running processor stops and why it is stopped
+// (nil while it runs), read together so a stop between the two is never missed.
+func (c *Client) processorState() (stopped <-chan struct{}, failure error) {
 	c.processorMu.RLock()
 	defer c.processorMu.RUnlock()
 
-	return c.processorErr, c.processorStopped
+	return c.processorStopped, c.processorErr
 }
 
 // processorFailure is why the processor is stopped, or nil while it is running.
