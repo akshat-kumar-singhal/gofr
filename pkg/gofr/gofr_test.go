@@ -1420,6 +1420,25 @@ func Test_Shutdown(t *testing.T) {
 	assert.Contains(t, logs, "Application shutdown complete", "Test_Shutdown Failed!")
 }
 
+// TestShutdown_LogsFailureAtErrorLevel pins that Shutdown itself reports a failure at ERROR, while the
+// logger is still open; the callers in run.go used to log it at DEBUG, after a file logger was closed.
+func TestShutdown_LogsFailureAtErrorLevel(t *testing.T) {
+	logs := testutil.StderrOutputForFunc(func() {
+		c := container.NewContainer(config.NewMockConfig(map[string]string{}))
+		c.Logger = logging.NewMockLogger(logging.INFO)
+
+		a := &App{
+			container:      c,
+			shutdownTracer: func(context.Context) error { return errShutdownFlush },
+		}
+
+		require.ErrorIs(t, a.Shutdown(t.Context()), errShutdownFlush)
+	})
+
+	assert.Contains(t, logs, "application shutdown failed")
+	assert.Contains(t, logs, "flush failed")
+}
+
 func TestShutdown_StopsCron(t *testing.T) {
 	testutil.NewServerConfigs(t)
 
@@ -1585,6 +1604,8 @@ func TestApp_Subscribe(t *testing.T) {
 
 // Define static error for testing.
 var errHookFailed = errors.New("hook failed")
+
+var errShutdownFlush = errors.New("flush failed")
 
 func TestApp_OnStart(t *testing.T) {
 	// Test case 1: Hook executes successfully

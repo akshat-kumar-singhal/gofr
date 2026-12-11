@@ -200,10 +200,8 @@ func (a *App) startShutdownHandler(ctx context.Context, timeout time.Duration) <
 
 		a.Logger().Infof("Shutting down server with a timeout of %v", timeout)
 
-		shutdownErr := a.Shutdown(shutdownCtx)
-		if shutdownErr != nil {
-			a.Logger().Debugf("Server shutdown failed: %v", shutdownErr)
-		}
+		// Shutdown logs its own failure.
+		_ = a.Shutdown(shutdownCtx)
 	}()
 
 	return done
@@ -371,9 +369,8 @@ func (a *App) shutdownAfterFailedStartup() {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	if err := a.Shutdown(ctx); err != nil {
-		a.Logger().Debugf("Shutdown after failed startup reported: %v", err)
-	}
+	// Shutdown logs its own failure.
+	_ = a.Shutdown(ctx)
 }
 
 // startMCPServer starts the MCP server if app.EnableMCP was called.

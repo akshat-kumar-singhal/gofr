@@ -222,6 +222,12 @@ func (a *App) Shutdown(ctx context.Context) error {
 		err = errors.Join(err, a.container.Close())
 	}
 
+	// Logged here, not by the callers: the file logger is closed below, and a failed
+	// shutdown must be visible at the default log level.
+	if err != nil {
+		a.container.Logger.Errorf("application shutdown failed: %v", err)
+	}
+
 	a.container.Logger.Info("Application shutdown complete")
 
 	// Close logger file if applicable
