@@ -432,12 +432,12 @@ func TestClient_getQueueURL_Cached(t *testing.T) {
 	client := newTestClient(mockClient)
 
 	// First call - should call GetQueueUrl
-	url1, err := client.getQueueURL(context.Background(), "test-queue")
+	url1, err := client.getQueueURL(context.Background(), mockClient, "test-queue")
 	require.NoError(t, err)
 	assert.Contains(t, url1, "test-queue")
 
 	// Second call - should use cache
-	url2, err := client.getQueueURL(context.Background(), "test-queue")
+	url2, err := client.getQueueURL(context.Background(), mockClient, "test-queue")
 	require.NoError(t, err)
 	assert.Equal(t, url1, url2)
 }

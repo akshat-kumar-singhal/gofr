@@ -224,10 +224,20 @@ func (c *Client) isConnected() bool {
 	return c.conn != nil
 }
 
+// client returns the current connection, or nil when not connected. Operations take this snapshot once
+// and use it throughout, so a concurrent Close cannot nil the connection between the check and its use.
+func (c *Client) client() sqsClient {
+	c.connMu.Lock()
+	defer c.connMu.Unlock()
+
+	return c.conn
+}
+
 // Publish sends a message to the specified SQS queue.
 // The topic parameter is the queue name (not the full URL).
 func (c *Client) Publish(ctx context.Context, topic string, message []byte) error {
-	if !c.isConnected() {
+	conn := c.client()
+	if conn == nil {
 		return errClientNotConnected
 	}
 
@@ -240,7 +250,7 @@ func (c *Client) Publish(ctx context.Context, topic string, message []byte) erro
 
 	c.metrics.IncrementCounter(ctx, "app_pubsub_publish_total_count", "topic", topic)
 
-	queueURL, err := c.getQueueURL(ctx, topic)
+	queueURL, err := c.getQueueURL(ctx, conn, topic)
 	if err != nil {
 		c.logger.Errorf("failed to get queue URL for %s: %v", topic, err)
 		return err
@@ -254,7 +264,7 @@ func (c *Client) Publish(ctx context.Context, topic string, message []byte) erro
 		MessageAttributes: traceAttrs,
 	}
 
-	result, err := c.conn.SendMessage(ctx, input)
+	result, err := conn.SendMessage(ctx, input)
 	if err != nil {
 		c.logger.Errorf("failed to publish message to queue %s: %v", topic, err)
 		return err
@@ -280,7 +290,8 @@ func (c *Client) Publish(ctx context.Context, topic string, message []byte) erro
 // Subscribe receives a single message from the specified SQS queue.
 // The topic parameter is the queue name (not the full URL).
 func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, error) {
-	if !c.isConnected() {
+	conn := c.client()
+	if conn == nil {
 		time.Sleep(defaultRetryDuration)
 		return nil, errClientNotConnected
 	}
@@ -294,7 +305,7 @@ func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, 
 
 	c.metrics.IncrementCounter(ctx, "app_pubsub_subscribe_total_count", "topic", topic)
 
-	queueURL, err := c.getQueueURL(ctx, topic)
+	queueURL, err := c.getQueueURL(ctx, conn, topic)
 	if err != nil {
 		// Don't log for context cancellation or if it's a transient error
 		if !isContextCanceled(err) && !isConnectionError(err) {
@@ -319,7 +330,7 @@ func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, 
 		},
 	}
 
-	result, err := c.conn.ReceiveMessage(ctx, input)
+	result, err := conn.ReceiveMessage(ctx, input)
 	if err != nil {
 		// Only log non-transient errors, avoid flooding logs
 		if !isContextCanceled(err) && !isConnectionError(err) {
@@ -348,7 +359,7 @@ func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, 
 	msg.Committer = newMessage(
 		*sqsMsg.ReceiptHandle,
 		queueURL,
-		c.conn,
+		conn,
 		c.logger,
 	)
 
@@ -370,7 +381,8 @@ func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, 
 // CreateTopic creates a new SQS queue with the specified name.
 // In SQS terminology, this creates a queue, not a topic.
 func (c *Client) CreateTopic(ctx context.Context, name string) error {
-	if !c.isConnected() {
+	conn := c.client()
+	if conn == nil {
 		return errClientNotConnected
 	}
 
@@ -380,7 +392,7 @@ func (c *Client) CreateTopic(ctx context.Context, name string) error {
 
 	c.logger.Debugf("creating SQS queue: %s", name)
 
-	_, err := c.conn.CreateQueue(ctx, &sqs.CreateQueueInput{
+	_, err := conn.CreateQueue(ctx, &sqs.CreateQueueInput{
 		QueueName: aws.String(name),
 	})
 	if err != nil {
@@ -395,7 +407,8 @@ func (c *Client) CreateTopic(ctx context.Context, name string) error {
 
 // DeleteTopic deletes an SQS queue with the specified name.
 func (c *Client) DeleteTopic(ctx context.Context, name string) error {
-	if !c.isConnected() {
+	conn := c.client()
+	if conn == nil {
 		return errClientNotConnected
 	}
 
@@ -403,14 +416,14 @@ func (c *Client) DeleteTopic(ctx context.Context, name string) error {
 		return errEmptyQueueName
 	}
 
-	queueURL, err := c.getQueueURL(ctx, name)
+	queueURL, err := c.getQueueURL(ctx, conn, name)
 	if err != nil {
 		return err
 	}
 
 	c.logger.Debugf("deleting SQS queue: %s", name)
 
-	_, err = c.conn.DeleteQueue(ctx, &sqs.DeleteQueueInput{
+	_, err = conn.DeleteQueue(ctx, &sqs.DeleteQueueInput{
 		QueueUrl: aws.String(queueURL),
 	})
 	if err != nil {
@@ -431,7 +444,8 @@ func (c *Client) DeleteTopic(ctx context.Context, name string) error {
 // Query retrieves multiple messages from an SQS queue.
 // Args: [0] = limit (int32, max 10).
 func (c *Client) Query(ctx context.Context, query string, args ...any) ([]byte, error) {
-	if !c.isConnected() {
+	conn := c.client()
+	if conn == nil {
 		return nil, errClientNotConnected
 	}
 
@@ -439,7 +453,7 @@ func (c *Client) Query(ctx context.Context, query string, args ...any) ([]byte, 
 		return nil, errEmptyQueueName
 	}
 
-	queueURL, err := c.getQueueURL(ctx, query)
+	queueURL, err := c.getQueueURL(ctx, conn, query)
 	if err != nil {
 		return nil, err
 	}
@@ -455,7 +469,7 @@ func (c *Client) Query(ctx context.Context, query string, args ...any) ([]byte, 
 		defer cancel()
 	}
 
-	result, err := c.conn.ReceiveMessage(readCtx, &sqs.ReceiveMessageInput{
+	result, err := conn.ReceiveMessage(readCtx, &sqs.ReceiveMessageInput{
 		QueueUrl:            aws.String(queueURL),
 		MaxNumberOfMessages: limit,
 		WaitTimeSeconds:     defaultWaitTimeSeconds,
@@ -491,7 +505,7 @@ func (c *Client) Close() error {
 
 // getQueueURL retrieves the queue URL for a given queue name.
 // It caches the result to avoid repeated API calls.
-func (c *Client) getQueueURL(ctx context.Context, queueName string) (string, error) {
+func (c *Client) getQueueURL(ctx context.Context, conn sqsClient, queueName string) (string, error) {
 	// Check cache first
 	c.cacheMu.RLock()
 
@@ -504,7 +518,7 @@ func (c *Client) getQueueURL(ctx context.Context, queueName string) (string, err
 	c.cacheMu.RUnlock()
 
 	// Get queue URL from SQS
-	result, err := c.conn.GetQueueUrl(ctx, &sqs.GetQueueUrlInput{
+	result, err := conn.GetQueueUrl(ctx, &sqs.GetQueueUrlInput{
 		QueueName: aws.String(queueName),
 	})
 	if err != nil {
