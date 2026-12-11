@@ -32,6 +32,9 @@ const (
 
 // Client represents a Client for NATS jStream operations.
 type Client struct {
+	// mgrMu guards connManager, streamManager and subManager, which a background
+	// reconnect publishes while callers read them.
+	mgrMu            sync.RWMutex
 	connManager      ConnectionManagerInterface
 	subManager       SubscriptionManagerInterface
 	subscriptions    map[string]context.CancelFunc
@@ -89,25 +92,29 @@ func (c *Client) UseMetrics(metrics any) {
 
 // Publish publishes a message to a topic.
 func (c *Client) Publish(ctx context.Context, subject string, message []byte) error {
-	if err := checkClient(c); err != nil {
+	connManager, err := c.connected()
+	if err != nil {
 		return err
 	}
 
-	return c.connManager.Publish(ctx, subject, message, c.metrics)
+	return connManager.Publish(ctx, subject, message, c.metrics)
 }
 
 // Subscribe subscribes to a topic and returns a single message.
 func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, error) {
 	for {
-		if err := checkClient(c); err != nil {
+		connManager, err := c.connected()
+		if err != nil {
 			time.Sleep(defaultRetryTimeout)
 
 			return nil, errClientNotConnected
 		}
 
-		js, err := c.connManager.jetStream()
+		js, err := connManager.jetStream()
 		if err == nil {
-			return c.subManager.Subscribe(ctx, topic, js, c.Config, c.logger, c.metrics)
+			_, _, subManager := c.managers()
+
+			return subManager.Subscribe(ctx, topic, js, c.Config, c.logger, c.metrics)
 		}
 
 		c.logger.Debugf("Waiting for NATS connection to be established for topic %s", topic)
@@ -123,7 +130,9 @@ func (c *Client) SubscribeWithHandler(ctx context.Context, subject string, handl
 	// Cancel any existing subscription for this subject
 	c.cancelExistingSubscription(subject)
 
-	js, err := c.connManager.jetStream()
+	connManager, _, _ := c.managers()
+
+	js, err := connManager.jetStream()
 	if err != nil {
 		return err
 	}
@@ -173,10 +182,12 @@ func (c *Client) Close(ctx context.Context) error {
 	c.subscriptions = nil
 	c.subMutex.Unlock()
 
-	c.subManager.Close()
+	connManager, _, subManager := c.managers()
 
-	if c.connManager != nil {
-		c.connManager.Close(ctx)
+	subManager.Close()
+
+	if connManager != nil {
+		connManager.Close(ctx)
 	}
 
 	return nil
@@ -184,7 +195,8 @@ func (c *Client) Close(ctx context.Context) error {
 
 // Query retrieves messages from a NATS stream/subject.
 func (c *Client) Query(ctx context.Context, query string, args ...any) ([]byte, error) {
-	if err := checkClient(c); err != nil {
+	connManager, err := c.connected()
+	if err != nil {
 		return nil, err
 	}
 
@@ -199,7 +211,7 @@ func (c *Client) Query(ctx context.Context, query string, args ...any) ([]byte, 
 	queryCtx, cancel := createQueryContext(ctx, timeout)
 	defer cancel()
 
-	js, err := c.connManager.jetStream()
+	js, err := connManager.jetStream()
 	if err != nil {
 		return nil, err
 	}
@@ -224,9 +236,11 @@ func (c *Client) CreateTopic(ctx context.Context, name string) error {
 		return err
 	}
 
+	_, streamManager, _ := c.managers()
+
 	// For migrations stream, use special configuration with max bytes
 	if name == goFrNatsStreamName {
-		return c.streamManager.CreateStream(ctx, &StreamConfig{
+		return streamManager.CreateStream(ctx, &StreamConfig{
 			Stream:    name,
 			Subjects:  []string{name},
 			MaxBytes:  defaultMaxBytes,
@@ -236,7 +250,7 @@ func (c *Client) CreateTopic(ctx context.Context, name string) error {
 		})
 	}
 
-	return c.streamManager.CreateStream(ctx, &StreamConfig{
+	return streamManager.CreateStream(ctx, &StreamConfig{
 		Stream:   name,
 		Subjects: []string{name},
 	})
@@ -248,7 +262,9 @@ func (c *Client) DeleteTopic(ctx context.Context, name string) error {
 		return err
 	}
 
-	return c.streamManager.DeleteStream(ctx, name)
+	_, streamManager, _ := c.managers()
+
+	return streamManager.DeleteStream(ctx, name)
 }
 
 // CreateStream creates a new stream in NATS jStream.
@@ -257,7 +273,9 @@ func (c *Client) CreateStream(ctx context.Context, cfg *StreamConfig) error {
 		return err
 	}
 
-	return c.streamManager.CreateStream(ctx, cfg)
+	_, streamManager, _ := c.managers()
+
+	return streamManager.CreateStream(ctx, cfg)
 }
 
 // DeleteStream deletes a stream in NATS jStream.
@@ -266,7 +284,9 @@ func (c *Client) DeleteStream(ctx context.Context, name string) error {
 		return err
 	}
 
-	return c.streamManager.DeleteStream(ctx, name)
+	_, streamManager, _ := c.managers()
+
+	return streamManager.DeleteStream(ctx, name)
 }
 
 // CreateOrUpdateStream creates or updates a stream in NATS jStream.
@@ -275,7 +295,9 @@ func (c *Client) CreateOrUpdateStream(ctx context.Context, cfg *jetstream.Stream
 		return nil, err
 	}
 
-	return c.streamManager.CreateOrUpdateStream(ctx, cfg)
+	_, streamManager, _ := c.managers()
+
+	return streamManager.CreateOrUpdateStream(ctx, cfg)
 }
 
 // GetJetStreamStatus returns the status of the jStream connection.
