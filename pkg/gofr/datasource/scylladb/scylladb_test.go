@@ -2,6 +2,7 @@ package scylladb
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -643,4 +644,16 @@ func Test_HealthCheck_PropagatesContext(t *testing.T) {
 
 	require.NoError(t, err)
 	require.True(t, mockDeps.ctrl.Satisfied(), "health-check query was not executed")
+}
+
+func TestHealth_JSONUsesStatusKey(t *testing.T) {
+	b, err := json.Marshal(Health{Status: "UP", Details: map[string]any{"host": "h"}})
+	require.NoError(t, err)
+
+	var m map[string]any
+
+	require.NoError(t, json.Unmarshal(b, &m))
+
+	assert.Equal(t, "UP", m["status"])
+	assert.NotContains(t, m, " status")
 }
