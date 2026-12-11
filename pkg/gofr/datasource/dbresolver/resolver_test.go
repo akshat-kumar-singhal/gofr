@@ -20,8 +20,9 @@ import (
 )
 
 var (
-	errTestReplicaFailed = errors.New("replica connection failed")
-	errTestCallerGaveUp  = errors.New("caller gave up")
+	errTestReplicaFailed  = errors.New("replica connection failed")
+	errTestCallerGaveUp   = errors.New("caller gave up")
+	errTestDriverCanceled = errors.New("canceling statement due to user request")
 )
 
 const (
@@ -543,15 +544,14 @@ func TestResolver_QueryContext_WithFallback(t *testing.T) {
 }
 
 func TestResolver_QueryContext_CallerCancelDoesNotTripBreaker(t *testing.T) {
-	errCause := errTestCallerGaveUp
-
 	tests := []struct {
 		name     string
 		cause    error
 		replyErr error
 	}{
 		{name: "context canceled", cause: nil, replyErr: context.Canceled},
-		{name: "cancel cause", cause: errCause, replyErr: errCause},
+		{name: "cancel cause", cause: errTestCallerGaveUp, replyErr: context.Canceled},
+		{name: "opaque driver error", cause: nil, replyErr: errTestDriverCanceled},
 	}
 
 	for _, tc := range tests {
@@ -575,6 +575,7 @@ func TestResolver_QueryContext_CallerCancelDoesNotTripBreaker(t *testing.T) {
 				require.ErrorIs(t, err, tc.replyErr)
 				require.Nil(t, rows)
 
+				// Satisfies rowserrcheck; rows is nil here.
 				if rows != nil {
 					require.NoError(t, rows.Err())
 				}

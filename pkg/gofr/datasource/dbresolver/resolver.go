@@ -353,7 +353,7 @@ func (r *Resolver) executeReplicaQuery(ctx context.Context, span trace.Span, sta
 	// The caller hung up: that says nothing about the replica, and the primary would fail on the
 	// same canceled context, so return the error without a failure record or a fallback.
 	if canceledByCaller(ctx, err) {
-		r.recordStats(start, "query", "replica", span, true, &wrapper.index)
+		r.recordStats(start, "query", "replica-canceled", span, true, &wrapper.index)
 
 		return nil, err
 	}
@@ -369,23 +369,17 @@ func (r *Resolver) executeReplicaQuery(ctx context.Context, span trace.Span, sta
 	return r.fallbackToPrimary(ctx, span, start, query, "Falling back to primary for read operation", args...)
 }
 
-// canceledByCaller reports whether err is the caller canceling ctx rather than an outcome
-// of the replica. The driver returns context.Cause(ctx), so a caller that canceled with
-// context.WithCancelCause sees its own cause instead of context.Canceled; both are matched.
-// Copied from the service package's circuit breaker (#4297), where it is unexported.
+// canceledByCaller reports whether err came from the caller canceling ctx rather than from the
+// replica. Any error returned once ctx is canceled counts: database/sql returns ctx.Err() when the
+// cancel lands before the query starts, but a driver that cancels a running query may surface its
+// own error instead (lib/pq returns the server's "canceling statement due to user request",
+// SQLSTATE 57014, which does not wrap context.Canceled), so the error chain cannot be matched.
+// The primary would fail on the same canceled context, so a fallback is pointless.
 //
-// context.DeadlineExceeded is deliberately not matched: a query that ran out of time is
-// evidence of a slow replica and keeps counting as a failure.
-//
-// The context.Cause arm could also match a replica error chain that wraps the same sentinel the
-// caller passed to WithCancelCause; that needs the caller to pick such a cause on purpose, and
-// treating a real cancellation as a replica failure is the worse mistake.
+// context.DeadlineExceeded is not matched: for now a query that ran out of time keeps counting as
+// a replica failure, whoever set the deadline.
 func canceledByCaller(ctx context.Context, err error) bool {
-	if err == nil || !errors.Is(ctx.Err(), context.Canceled) {
-		return false
-	}
-
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.Cause(ctx))
+	return err != nil && errors.Is(ctx.Err(), context.Canceled)
 }
 
 // fallbackToPrimary handles primary fallback logic with custom warning message.

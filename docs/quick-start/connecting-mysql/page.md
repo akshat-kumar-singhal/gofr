@@ -453,4 +453,4 @@ Replicas use the primary's `DB_CONN_MAX_LIFETIME` and `DB_CONN_MAX_IDLE_TIME` va
 - Scalability: Easily scale reads by adding more replicas.
 - Resilience: Ensures high availability through automatic fallback.
 
-A read the caller cancels (`context canceled`) is returned as is: it does not count toward the replica's circuit breaker and is not retried on the primary.
+A read whose context the caller has canceled (for example, a client that disconnected) returns the driver's error as is: it does not count toward the replica's failures and is not retried on the primary. A read that exceeds its deadline still counts as a replica failure.
