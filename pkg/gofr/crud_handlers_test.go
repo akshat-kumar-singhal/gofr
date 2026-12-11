@@ -607,7 +607,7 @@ func Test_DeleteHandler(t *testing.T) {
 				mockResp:     sqlmock.NewResult(1, 1),
 				mockErr:      nil,
 				expectedErr:  nil,
-				expectedResp: "userEntity successfully deleted with id: 1",
+				expectedResp: nil,
 			},
 			{
 				desc:         "SQL error case",
@@ -695,7 +695,7 @@ func Test_GetDeleteHandler_NonIDPrimaryKey(t *testing.T) {
 			mock: func(mock sqlmock.Sqlmock, id string) {
 				mock.ExpectExec("DELETE FROM `book_entity` WHERE `book_id`=?").WithArgs(id).WillReturnResult(sqlmock.NewResult(0, 1))
 			},
-			call: (*entity).Delete, expResp: "bookEntity successfully deleted with id: 7"},
+			call: (*entity).Delete, expResp: nil},
 		{desc: "delete missing row is a 404", method: http.MethodDelete, id: "8",
 			mock: func(mock sqlmock.Sqlmock, id string) {
 				mock.ExpectExec("DELETE FROM `book_entity` WHERE `book_id`=?").WithArgs(id).WillReturnResult(sqlmock.NewResult(0, 0))
