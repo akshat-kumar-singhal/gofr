@@ -292,8 +292,8 @@ func waitRetry(ctx context.Context, d time.Duration) bool {
 
 // notConnectedResult backs off before the next Subscribe attempt. It returns nil when ctx is done
 // during the wait (a clean no-op for the subscriber loop) and errClientNotConnected otherwise.
-func notConnectedResult(ctx context.Context) error {
-	if !waitRetry(ctx, defaultRetryDuration) {
+func notConnectedResult(ctx context.Context, d time.Duration) error {
+	if !waitRetry(ctx, d) {
 		return nil
 	}
 
@@ -305,7 +305,7 @@ func notConnectedResult(ctx context.Context) error {
 // It returns nil, nil when ctx is done while the client is not connected.
 func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, error) {
 	if !c.isConnected() {
-		return nil, notConnectedResult(ctx)
+		return nil, notConnectedResult(ctx, defaultRetryDuration)
 	}
 
 	if topic == "" {

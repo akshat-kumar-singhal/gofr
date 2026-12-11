@@ -220,6 +220,14 @@ func TestWaitRetry(t *testing.T) {
 	}
 }
 
+func TestNotConnectedResult(t *testing.T) {
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	require.NoError(t, notConnectedResult(canceled, time.Hour))
+	require.ErrorIs(t, notConnectedResult(context.Background(), time.Millisecond), errClientNotConnected)
+}
+
 func TestClient_Subscribe_EmptyTopic(t *testing.T) {
 	client := newTestClient(&mockSQSClient{})
 
