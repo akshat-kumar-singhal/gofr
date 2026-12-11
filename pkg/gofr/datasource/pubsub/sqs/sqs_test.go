@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
@@ -189,9 +190,34 @@ func TestClient_Subscribe_NotConnected(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
+	start := time.Now()
+
 	msg, err := client.Subscribe(ctx, "test-queue")
-	require.ErrorIs(t, err, errClientNotConnected)
+
+	require.NoError(t, err)
 	assert.Nil(t, msg)
+	assert.Less(t, time.Since(start), defaultRetryDuration/2)
+}
+
+func TestWaitRetry(t *testing.T) {
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	tests := []struct {
+		name string
+		ctx  context.Context
+		d    time.Duration
+		want bool
+	}{
+		{"canceled ctx returns immediately", canceled, time.Hour, false},
+		{"live ctx waits for the timer", context.Background(), time.Millisecond, true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, waitRetry(tc.ctx, tc.d))
+		})
+	}
 }
 
 func TestClient_Subscribe_EmptyTopic(t *testing.T) {

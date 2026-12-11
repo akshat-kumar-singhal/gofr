@@ -277,12 +277,35 @@ func (c *Client) Publish(ctx context.Context, topic string, message []byte) erro
 	return nil
 }
 
+// waitRetry waits for d and reports true, or returns false as soon as ctx is done.
+func waitRetry(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+// notConnectedResult backs off before the next Subscribe attempt. It returns nil when ctx is done
+// during the wait (a clean no-op for the subscriber loop) and errClientNotConnected otherwise.
+func notConnectedResult(ctx context.Context) error {
+	if !waitRetry(ctx, defaultRetryDuration) {
+		return nil
+	}
+
+	return errClientNotConnected
+}
+
 // Subscribe receives a single message from the specified SQS queue.
 // The topic parameter is the queue name (not the full URL).
+// It returns nil, nil when ctx is done while the client is not connected.
 func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, error) {
 	if !c.isConnected() {
-		time.Sleep(defaultRetryDuration)
-		return nil, errClientNotConnected
+		return nil, notConnectedResult(ctx)
 	}
 
 	if topic == "" {
