@@ -30,9 +30,13 @@ type QueryLog struct {
 
 func (ql *QueryLog) PrettyPrint(writer io.Writer) {
 	if ql.Query == queryPipeline {
+		s := ql.String()
+		if len(s) >= 2 && s[0] == '[' && s[len(s)-1] == ']' {
+			s = s[1 : len(s)-1]
+		}
+
 		fmt.Fprintf(writer, "\u001B[38;5;8m%-32s \u001B[38;5;24m%-6s\u001B[0m %8d\u001B[38;5;8mµs\u001B[0m %s\n",
-			clean(ql.Query), "REDIS", ql.Duration,
-			ql.String()[1:len(ql.String())-1])
+			clean(ql.Query), "REDIS", ql.Duration, s)
 	} else {
 		fmt.Fprintf(writer, "\u001B[38;5;8m%-32s \u001B[38;5;24m%-6s\u001B[0m %8d\u001B[38;5;8mµs\u001B[0m %v\n",
 			clean(ql.Query), "REDIS", ql.Duration, ql.String())

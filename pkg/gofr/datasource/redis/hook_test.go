@@ -58,6 +58,35 @@ func TestQueryLog_PrettyPrint(t *testing.T) {
 	}
 }
 
+func TestQueryLog_PrettyPrint_PipelineShortArgs(t *testing.T) {
+	tests := []struct {
+		name string
+		args any
+		want string
+	}{
+		{name: "nil args", args: nil},
+		{name: "empty args", args: []any{}},
+		{name: "one char args", args: "x", want: "x"},
+		{name: "args without brackets are kept intact", args: "ab", want: "ab"},
+		{name: "brackets are stripped", args: []string{"set a", "get a"}, want: "set a get a"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			b := new(bytes.Buffer)
+			ql := &QueryLog{Query: "pipeline", Duration: 5, Args: tc.args}
+
+			require.NotPanics(t, func() { ql.PrettyPrint(b) })
+
+			out := b.String()
+			assert.Contains(t, out, "pipeline")
+			assert.Contains(t, out, "REDIS")
+			assert.Contains(t, out, tc.want)
+			assert.NotContains(t, out, "[")
+		})
+	}
+}
+
 func TestQueryLog_String(t *testing.T) {
 	tests := []struct {
 		name string
