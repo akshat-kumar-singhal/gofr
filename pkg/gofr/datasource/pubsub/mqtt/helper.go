@@ -49,7 +49,7 @@ func (m *MQTT) createQueryMessageHandler(ctx context.Context, msgChan chan<- *pu
 		message.Topic = msg.Topic()
 		message.Value = msg.Payload()
 		message.MetaData = map[string]string{
-			metaDataQoS:       string(msg.Qos()),
+			metaDataQoS:       qosString(msg.Qos()),
 			metaDataRetained:  strconv.FormatBool(msg.Retained()),
 			metaDataMessageID: strconv.Itoa(int(msg.MessageID())),
 		}
@@ -148,7 +148,7 @@ func (*MQTT) createMqttHandler(msgs chan *pubsub.Message, done <-chan struct{}) 
 		messg.Topic = msg.Topic()
 		messg.Value = msg.Payload()
 		messg.MetaData = map[string]string{
-			metaDataQoS:       string(msg.Qos()),
+			metaDataQoS:       qosString(msg.Qos()),
 			metaDataRetained:  strconv.FormatBool(msg.Retained()),
 			metaDataMessageID: strconv.Itoa(int(msg.MessageID())),
 		}
@@ -163,13 +163,19 @@ func (*MQTT) createMqttHandler(msgs chan *pubsub.Message, done <-chan struct{}) 
 	}
 }
 
+// qosString renders a QoS level as its decimal value ("0", "1", "2"); string(byte) would
+// produce the control character with that code instead.
+func qosString(q byte) string {
+	return strconv.Itoa(int(q))
+}
+
 func getHandler(subscribeFunc SubscribeFunc) func(client mqtt.Client, msg mqtt.Message) {
 	return func(_ mqtt.Client, msg mqtt.Message) {
 		pubsubMsg := &pubsub.Message{
 			Topic: msg.Topic(),
 			Value: msg.Payload(),
 			MetaData: map[string]string{
-				metaDataQoS:       string(msg.Qos()),
+				metaDataQoS:       qosString(msg.Qos()),
 				metaDataRetained:  strconv.FormatBool(msg.Retained()),
 				metaDataMessageID: strconv.Itoa(int(msg.MessageID())),
 			},
@@ -220,11 +226,10 @@ func (m *MQTT) Disconnect(waitTime uint) error {
 	var err error
 
 	for _, topic := range topics {
-		unsubscribeErr := m.Unsubscribe(topic)
-		if err != nil {
+		if unsubscribeErr := m.Unsubscribe(topic); unsubscribeErr != nil {
 			err = errors.Join(err, unsubscribeErr)
 
-			m.logger.Errorf("Error closing Subscription: %v", err)
+			m.logger.Errorf("Error closing Subscription: %v", unsubscribeErr)
 		}
 	}
 

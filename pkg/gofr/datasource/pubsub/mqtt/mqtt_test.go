@@ -463,7 +463,7 @@ func TestMQTT_SubscribeWithFunc(t *testing.T) {
 func Test_getHandler(t *testing.T) {
 	subscriptionFunc := func(msg *pubsub.Message) error {
 		assert.Equal(t, []byte("hello from sub func"), msg.Value)
-		assert.Equal(t, map[string]string{"qos": string(byte(1)), "retained": "false", "messageID": "123"}, msg.MetaData)
+		assert.Equal(t, map[string]string{"qos": "1", "retained": "false", "messageID": "123"}, msg.MetaData)
 		assert.Equal(t, "test/topic", msg.Topic)
 
 		return nil
@@ -688,6 +688,87 @@ func TestMQTT_createMqttHandler(t *testing.T) {
 	require.True(t, ok, "MetaData should be a map[string]string")
 	assert.Equal(t, "123", meta["messageID"])
 	assert.Equal(t, "false", meta["retained"])
+	assert.Equal(t, "1", meta["qos"])
+}
+
+func TestMQTT_QoSMetadataIsDecimal(t *testing.T) {
+	msgs := make(chan *pubsub.Message, 1)
+	handler := (&MQTT{}).createMqttHandler(msgs, make(chan struct{}))
+
+	handler(nil, mockMessage{qos: 2, topic: "test/topic", messageID: 7, payload: "p"})
+
+	m := <-msgs
+
+	meta, ok := m.MetaData.(map[string]string)
+	require.True(t, ok)
+	assert.Equal(t, "2", meta["qos"])
+
+	// Query handler path.
+	queryMsgs := make(chan *pubsub.Message, 1)
+	queryHandler := (&MQTT{}).createQueryMessageHandler(t.Context(), queryMsgs, "test/topic")
+
+	queryHandler(nil, mockMessage{qos: 2, topic: "test/topic", messageID: 7, payload: "p"})
+
+	qm := <-queryMsgs
+
+	qmeta, ok := qm.MetaData.(map[string]string)
+	require.True(t, ok)
+	assert.Equal(t, "2", qmeta["qos"])
+
+	// SubscribeWithFunction path.
+	called := false
+
+	getHandler(func(m *pubsub.Message) error {
+		called = true
+
+		assert.Equal(t, "2", m.MetaData.(map[string]string)["qos"])
+
+		return nil
+	})(nil, mockMessage{qos: 2, topic: "test/topic", messageID: 7, payload: "p"})
+
+	assert.True(t, called)
+}
+
+func TestMQTT_DisconnectReturnsUnsubscribeError(t *testing.T) {
+	ctrl, client, mockClient, _, mockToken := getMockMQTT(t, mockConfigs)
+	defer ctrl.Finish()
+
+	client.subscriptions = map[string]subscription{
+		"test/topic": {
+			msgs:    make(chan *pubsub.Message),
+			done:    make(chan struct{}),
+			handler: func(_ mqtt.Client, _ mqtt.Message) {},
+		},
+	}
+
+	mockClient.EXPECT().Unsubscribe("test/topic").Return(mockToken)
+	mockToken.EXPECT().Wait().Return(true)
+	mockToken.EXPECT().Error().Return(errToken).AnyTimes()
+	mockClient.EXPECT().Disconnect(uint(1))
+
+	err := client.Disconnect(1)
+
+	require.ErrorIs(t, err, errToken)
+
+	_, ok := client.subscriptions["test/topic"]
+	assert.True(t, ok, "a subscription that failed to unsubscribe stays registered")
+}
+
+func TestMQTT_Subscribe_NotConnected_CanceledCtx(t *testing.T) {
+	ctrl, client, mockClient, _, _ := getMockMQTT(t, mockConfigs)
+	defer ctrl.Finish()
+
+	mockClient.EXPECT().IsConnected().Return(false)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	start := time.Now()
+	msg, err := client.Subscribe(ctx, "test/topic")
+
+	require.NoError(t, err)
+	assert.Nil(t, msg)
+	assert.Less(t, time.Since(start), defaultRetryTimeout/2)
 }
 
 func getMockMQTT(t *testing.T, conf *Config) (*gomock.Controller, *MQTT, *MockClient, *MockMetrics, *MockToken) {
@@ -775,7 +856,7 @@ func TestMQTT_createQueryMessageHandler(t *testing.T) {
 	meta := receivedMsg.MetaData.(map[string]string)
 	assert.Equal(t, map[string]string{
 		"messageID": strconv.Itoa(int(mockMsg1.MessageID())),
-		"qos":       string(mockMsg1.Qos()),
+		"qos":       strconv.Itoa(int(mockMsg1.Qos())),
 		"retained":  strconv.FormatBool(mockMsg1.Retained()),
 	}, meta, "Metadata mismatch")
 
