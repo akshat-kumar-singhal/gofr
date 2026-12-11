@@ -84,8 +84,9 @@ func TestClient_Query_CloseDuringCall(t *testing.T) {
 	})
 }
 
-// ConcurrentCloseAndSubscribe adds evidence under -race only; the CloseDuringCall tests are the deterministic ones.
-func TestClient_ConcurrentCloseAndSubscribe(_ *testing.T) {
+// ConcurrentCloseAndQuery adds evidence under -race only; the CloseDuringCall tests are the deterministic ones.
+// It races Query, not Subscribe: Subscribe sleeps for the retry duration once Close has landed.
+func TestClient_ConcurrentCloseAndQuery(_ *testing.T) {
 	const workers = 8
 
 	client := newTestClient(&mockSQSClient{})
@@ -101,7 +102,7 @@ func TestClient_ConcurrentCloseAndSubscribe(_ *testing.T) {
 
 			<-start
 
-			_, _ = client.Subscribe(context.Background(), "test-queue")
+			_, _ = client.Query(context.Background(), "test-queue")
 		}()
 	}
 
