@@ -97,10 +97,13 @@ func (c *Client) Publish(ctx context.Context, subject string, message []byte) er
 }
 
 // Subscribe subscribes to a topic and returns a single message.
+// It returns nil, nil when ctx is done while waiting for the connection or for JetStream.
 func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, error) {
 	for {
 		if err := checkClient(c); err != nil {
-			time.Sleep(defaultRetryTimeout)
+			if !waitRetry(ctx, defaultRetryTimeout) {
+				return nil, nil
+			}
 
 			return nil, errClientNotConnected
 		}
@@ -112,7 +115,22 @@ func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, 
 
 		c.logger.Debugf("Waiting for NATS connection to be established for topic %s", topic)
 
-		time.Sleep(defaultRetryTimeout)
+		if !waitRetry(ctx, defaultRetryTimeout) {
+			return nil, nil
+		}
+	}
+}
+
+// waitRetry waits for d and reports true, or returns false as soon as ctx is done.
+func waitRetry(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 

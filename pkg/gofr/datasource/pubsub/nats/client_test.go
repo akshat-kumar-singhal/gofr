@@ -1326,9 +1326,25 @@ func TestClient_Subscribe_WaitsForConnection(t *testing.T) {
 		name       string
 		setupMocks func(connManager *MockConnectionManagerInterface, subManager *MockSubscriptionManagerInterface,
 			js *MockJetStream)
-		expMsg *pubsub.Message
-		expErr error
+		canceled bool
+		expMsg   *pubsub.Message
+		expErr   error
 	}{
+		{
+			name: "canceled ctx while not connected returns nil, nil",
+			setupMocks: func(connManager *MockConnectionManagerInterface, _ *MockSubscriptionManagerInterface, _ *MockJetStream) {
+				connManager.EXPECT().IsConnected().Return(false)
+			},
+			canceled: true,
+		},
+		{
+			name: "canceled ctx while JetStream is unavailable returns nil, nil",
+			setupMocks: func(connManager *MockConnectionManagerInterface, _ *MockSubscriptionManagerInterface, _ *MockJetStream) {
+				connManager.EXPECT().IsConnected().Return(true).AnyTimes()
+				connManager.EXPECT().JetStream().Return(nil, errJetStreamNotConfigured).AnyTimes()
+			},
+			canceled: true,
+		},
 		{
 			name: "not connected gives up after one wait",
 			setupMocks: func(connManager *MockConnectionManagerInterface, _ *MockSubscriptionManagerInterface, _ *MockJetStream) {
@@ -1370,12 +1386,61 @@ func TestClient_Subscribe_WaitsForConnection(t *testing.T) {
 				logger:      logging.NewMockLogger(logging.DEBUG),
 			}
 
-			got, err := client.Subscribe(t.Context(), "test-subject")
+			ctx := t.Context()
 
-			require.ErrorIs(t, err, tt.expErr)
-			assert.Equal(t, tt.expMsg, got)
+			if tt.canceled {
+				var cancel context.CancelFunc
+
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+
+			res := subscribeBounded(t, client, ctx, tt.canceled)
+
+			require.ErrorIs(t, res.err, tt.expErr)
+			assert.Equal(t, tt.expMsg, res.msg)
 		})
 	}
+}
+
+type subscribeResult struct {
+	msg *pubsub.Message
+	err error
+}
+
+// subscribeBounded runs Subscribe in a goroutine; with bounded set it fails if Subscribe has not
+// returned within 1.5s. The bound only guards against a Subscribe that never returns, it is not
+// used for synchronization.
+func subscribeBounded(t *testing.T, c *Client, ctx context.Context, bounded bool) subscribeResult { //nolint:revive // test helper
+	t.Helper()
+
+	done := make(chan subscribeResult, 1)
+
+	go func() {
+		m, e := c.Subscribe(ctx, "test-subject")
+		done <- subscribeResult{m, e}
+	}()
+
+	if !bounded {
+		return <-done
+	}
+
+	select {
+	case res := <-done:
+		return res
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatal("Subscribe did not return promptly with a canceled ctx")
+
+		return subscribeResult{}
+	}
+}
+
+func TestWaitRetry(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	assert.False(t, waitRetry(ctx, time.Hour))
+	assert.True(t, waitRetry(t.Context(), time.Millisecond))
 }
 
 func TestClient_SubscribeWithHandler_Errors(t *testing.T) {
