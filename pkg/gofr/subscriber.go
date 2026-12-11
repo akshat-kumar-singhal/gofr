@@ -40,8 +40,7 @@ func (s *SubscriptionManager) startSubscriber(ctx context.Context, topic string,
 		case <-time.After(delay):
 			err := s.handleSubscription(ctx, topic, handler)
 			if err != nil {
-				s.container.Logger.Errorf("error in subscription for topic %s: %v", topic, err)
-
+				// handleSubscription has already logged err where the context is known.
 				delay = time.Second * 2
 
 				continue

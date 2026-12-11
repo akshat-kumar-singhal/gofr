@@ -162,19 +162,22 @@ var errPanicValue = errors.New("panic error value")
 type cancelingSubscriber struct {
 	mockSubscriber
 	cancel context.CancelFunc
+	msg    *pubsub.Message
 	err    error
 }
 
 func (c *cancelingSubscriber) Subscribe(context.Context, string) (*pubsub.Message, error) {
 	c.cancel()
 
-	return nil, c.err
+	return c.msg, c.err
 }
 
 func TestSubscriptionManager_startSubscriber(t *testing.T) {
 	tests := []struct {
 		desc       string
 		subErr     error
+		msg        *pubsub.Message
+		handlerErr error
 		setupMocks func(l *container.MockLogger)
 	}{
 		{
@@ -189,7 +192,15 @@ func TestSubscriptionManager_startSubscriber(t *testing.T) {
 			subErr: errSubscription,
 			setupMocks: func(l *container.MockLogger) {
 				l.EXPECT().Errorf("error while reading from topic %v, err: %v", "orders", errSubscription.Error())
-				l.EXPECT().Errorf("error in subscription for topic %s: %v", "orders", errSubscription)
+				l.EXPECT().Infof("shutting down subscriber for topic %s", "orders")
+			},
+		},
+		{
+			desc:       "handler error is logged once then shutdown",
+			msg:        pubsub.NewMessage(context.Background()),
+			handlerErr: errHandlerFail,
+			setupMocks: func(l *container.MockLogger) {
+				l.EXPECT().Errorf("error in handler for topic %s: %v", "orders", errHandlerFail)
 				l.EXPECT().Infof("shutting down subscriber for topic %s", "orders")
 			},
 		},
@@ -206,10 +217,10 @@ func TestSubscriptionManager_startSubscriber(t *testing.T) {
 
 			s := newSubscriptionManager(&container.Container{
 				Logger: logger,
-				PubSub: &cancelingSubscriber{cancel: cancel, err: tc.subErr},
+				PubSub: &cancelingSubscriber{cancel: cancel, msg: tc.msg, err: tc.subErr},
 			})
 
-			err := s.startSubscriber(ctx, "orders", func(*Context) error { return nil })
+			err := s.startSubscriber(ctx, "orders", func(*Context) error { return tc.handlerErr })
 
 			require.NoError(t, err)
 		})
