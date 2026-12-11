@@ -200,7 +200,12 @@ func (c *Client) HealthCheck(_ context.Context) (any, error) {
 		Details: make(map[string]any),
 	}
 
-	h.Details["host"] = c.config.URI
+	host := c.config.URI
+	if host == "" {
+		host = c.config.Host
+	}
+
+	h.Details["host"] = host
 	h.Details["bucket"] = c.config.Bucket
 
 	if c.cluster == nil {

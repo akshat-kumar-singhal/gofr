@@ -1112,16 +1112,28 @@ func TestClient_HealthCheck(t *testing.T) {
 		name       string
 		setupMocks func(mocks *testMocks)
 		nilCluster bool
+		uri        string
 		wantStatus string
+		wantHost   string
 		wantErr    error
 		wantErrAlt error
 	}{
+		{
+			name: "success: URI is shown as host when set",
+			setupMocks: func(mocks *testMocks) {
+				mocks.cluster.EXPECT().Ping(nil).Return(&gocb.PingResult{}, nil)
+			},
+			uri:        "couchbase://remotehost",
+			wantStatus: "UP",
+			wantHost:   "couchbase://remotehost",
+		},
 		{
 			name: "success: cluster is up",
 			setupMocks: func(mocks *testMocks) {
 				mocks.cluster.EXPECT().Ping(nil).Return(&gocb.PingResult{}, nil)
 			},
 			wantStatus: "UP",
+			wantHost:   "localhost",
 			wantErr:    nil,
 		},
 		{
@@ -1130,6 +1142,7 @@ func TestClient_HealthCheck(t *testing.T) {
 				mocks.cluster.EXPECT().Ping(nil).Return(nil, gocb.ErrUnambiguousTimeout)
 			},
 			wantStatus: "DOWN",
+			wantHost:   "localhost",
 			wantErr:    errStatusDown,
 		},
 		{
@@ -1137,6 +1150,7 @@ func TestClient_HealthCheck(t *testing.T) {
 			setupMocks: func(_ *testMocks) {},
 			nilCluster: true,
 			wantStatus: "DOWN",
+			wantHost:   "localhost",
 			wantErr:    errStatusDown,
 			wantErrAlt: errClustertNotInitialized,
 		},
@@ -1150,6 +1164,7 @@ func TestClient_HealthCheck(t *testing.T) {
 			client := &Client{
 				config: &Config{
 					Host:   "localhost",
+					URI:    tt.uri,
 					Bucket: "gofr",
 				},
 			}
@@ -1166,7 +1181,10 @@ func TestClient_HealthCheck(t *testing.T) {
 				require.ErrorIs(t, err, tt.wantErrAlt)
 			}
 
-			assert.Equal(t, tt.wantStatus, health.(*Health).Status)
+			h, ok := health.(*Health)
+			require.True(t, ok)
+			assert.Equal(t, tt.wantStatus, h.Status)
+			assert.Equal(t, tt.wantHost, h.Details["host"])
 		})
 	}
 }
