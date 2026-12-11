@@ -1317,8 +1317,8 @@ func TestClient_Connect_Failures(t *testing.T) {
 	}
 }
 
-// TestClient_Subscribe_WaitsForConnection covers both waits in Subscribe. Each costs one
-// defaultRetryTimeout of wall clock, because the production loop sleeps between attempts.
+// TestClient_Subscribe_WaitsForConnection covers both waits in Subscribe. The uncanceled cases
+// each cost one defaultRetryTimeout of wall clock; the canceled case returns immediately.
 func TestClient_Subscribe_WaitsForConnection(t *testing.T) {
 	msg := pubsub.NewMessage(t.Context())
 
@@ -1395,7 +1395,7 @@ func TestClient_Subscribe_WaitsForConnection(t *testing.T) {
 				cancel()
 			}
 
-			res := subscribeBounded(t, client, ctx, tt.canceled)
+			res := subscribeBounded(ctx, t, client, tt.canceled)
 
 			require.ErrorIs(t, res.err, tt.expErr)
 			assert.Equal(t, tt.expMsg, res.msg)
@@ -1411,7 +1411,7 @@ type subscribeResult struct {
 // subscribeBounded runs Subscribe in a goroutine; with bounded set it fails if Subscribe has not
 // returned within 1.5s. The bound only guards against a Subscribe that never returns, it is not
 // used for synchronization.
-func subscribeBounded(t *testing.T, c *Client, ctx context.Context, bounded bool) subscribeResult { //nolint:revive // test helper
+func subscribeBounded(ctx context.Context, t *testing.T, c *Client, bounded bool) subscribeResult {
 	t.Helper()
 
 	done := make(chan subscribeResult, 1)
@@ -1433,6 +1433,32 @@ func subscribeBounded(t *testing.T, c *Client, ctx context.Context, bounded bool
 
 		return subscribeResult{}
 	}
+}
+
+// TestClient_Subscribe_CancelDuringWait cancels a live ctx while Subscribe is sleeping between
+// retries; it must return well before the retry delay elapses.
+func TestClient_Subscribe_CancelDuringWait(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	connManager := NewMockConnectionManagerInterface(ctrl)
+	connManager.EXPECT().IsConnected().Return(true).AnyTimes()
+	connManager.EXPECT().JetStream().Return(nil, errJetStreamNotConfigured).AnyTimes()
+
+	client := &Client{
+		connManager: connManager,
+		subManager:  NewMockSubscriptionManagerInterface(ctrl),
+		Config:      &Config{},
+		logger:      logging.NewMockLogger(logging.DEBUG),
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	time.AfterFunc(50*time.Millisecond, cancel)
+
+	res := subscribeBounded(ctx, t, client, true)
+
+	require.NoError(t, res.err)
+	assert.Nil(t, res.msg)
 }
 
 func TestWaitRetry(t *testing.T) {
