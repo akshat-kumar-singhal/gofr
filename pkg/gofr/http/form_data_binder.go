@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 )
 
@@ -180,7 +181,12 @@ func setStringField(field reflect.Value, data any) error {
 
 func setIntField(field reflect.Value, data any) error {
 	if val, ok := data.(int); ok {
+		if field.OverflowInt(int64(val)) {
+			return fmt.Errorf("%w: %d does not fit %s", strconv.ErrRange, val, field.Type())
+		}
+
 		field.SetInt(int64(val))
+
 		return nil
 	}
 
@@ -193,7 +199,12 @@ func setFloatField(field reflect.Value, data any) error {
 	}
 
 	if val, ok := data.(float64); ok {
+		if field.OverflowFloat(val) {
+			return fmt.Errorf("%w: %v does not fit %s", strconv.ErrRange, val, field.Type())
+		}
+
 		field.SetFloat(val)
+
 		return nil
 	}
 
