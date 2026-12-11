@@ -132,6 +132,11 @@ func (k *kafkaClient) ensureConnected(ctx context.Context) bool {
 		return true
 	}
 
+	// A done ctx makes the dial fail at once; skip it so shutdown does not log a spurious reconnect error.
+	if ctx.Err() != nil {
+		return false
+	}
+
 	k.connMu.Lock()
 	defer k.connMu.Unlock()
 

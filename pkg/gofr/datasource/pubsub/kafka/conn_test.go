@@ -144,6 +144,28 @@ func TestMultiConn_ConcurrentCreateDeleteTopics(t *testing.T) {
 	assert.Len(t, m.conns, 2*workers+1)
 }
 
+func TestMultiConn_CreateTopics_ReusesControllerConn(t *testing.T) {
+	ctrl := gomock.NewController(t)
+
+	existing := NewMockConnection(ctrl)
+	existing.EXPECT().Controller().Return(kafka.Broker{Host: "127.0.0.1", Port: 9092}, nil).AnyTimes()
+	existing.EXPECT().RemoteAddr().Return(&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 9092}).AnyTimes()
+	existing.EXPECT().CreateTopics(gomock.Any()).Return(nil).Times(2)
+
+	m := &multiConn{
+		conns: []Connection{existing},
+		dial: func(context.Context, string, string) (Connection, error) {
+			t.Error("dial must not be called when a connection to the controller exists")
+
+			return nil, errClientNotConnected
+		},
+	}
+
+	require.NoError(t, m.CreateTopics(kafka.TopicConfig{Topic: "t"}))
+	require.NoError(t, m.CreateTopics(kafka.TopicConfig{Topic: "t"}))
+	assert.Len(t, m.conns, 1)
+}
+
 func TestKafkaClient_AdminMethods_NotConnected(t *testing.T) {
 	k := &kafkaClient{}
 

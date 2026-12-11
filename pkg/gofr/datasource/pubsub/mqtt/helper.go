@@ -227,9 +227,8 @@ func (m *MQTT) Disconnect(waitTime uint) error {
 
 	for _, topic := range topics {
 		if unsubscribeErr := m.Unsubscribe(topic); unsubscribeErr != nil {
+			// Unsubscribe already logged it; only collect it for the caller.
 			err = errors.Join(err, unsubscribeErr)
-
-			m.logger.Errorf("Error closing Subscription: %v", unsubscribeErr)
 		}
 	}
 

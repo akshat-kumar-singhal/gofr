@@ -716,6 +716,33 @@ func TestKafkaClient_Subscribe_NotConnected_CanceledCtx(t *testing.T) {
 	assert.Less(t, time.Since(start), defaultRetryTimeout/2)
 }
 
+func TestKafkaClient_Subscribe_NotConnected_CanceledCtx_NoReconnectErrorLog(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockConnection := NewMockConnection(ctrl)
+	mockConnection.EXPECT().Controller().Return(kafka.Broker{}, errClientNotConnected).AnyTimes()
+
+	k := &kafkaClient{
+		dialer: &kafka.Dialer{},
+		conn:   &multiConn{conns: []Connection{mockConnection}},
+		logger: logging.NewMockLogger(logging.DEBUG),
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	// On a done ctx ensureConnected used to still dial and log "kafka admin reconnect failed" at ERROR.
+	out := testutil.StderrOutputForFunc(func() {
+		msg, err := k.Subscribe(ctx, "test")
+
+		require.NoError(t, err)
+		assert.Nil(t, msg)
+	})
+
+	assert.NotContains(t, out, "reconnect failed")
+}
+
 func TestKafkaClient_Subscribe_NotConnected(t *testing.T) {
 	var (
 		msg *pubsub.Message
