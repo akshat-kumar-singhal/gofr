@@ -1145,7 +1145,7 @@ func TestClient_Connect_RegistersHistogram(t *testing.T) {
 	c.UseMetrics(mockMetrics)
 
 	mockLogger.EXPECT().Errorf("invalid OracleDB host: host is empty")
-	mockMetrics.EXPECT().NewHistogram("app_oracle_stats", gomock.Any(), gomock.Any()).MinTimes(1)
+	mockMetrics.EXPECT().NewHistogram("app_oracle_stats", gomock.Any(), gomock.Any()).Times(1)
 
 	c.Connect()
 }
