@@ -21,6 +21,7 @@ import (
 	"gofr.dev/pkg/gofr/container"
 	gofrSql "gofr.dev/pkg/gofr/datasource/sql"
 	gofrHTTP "gofr.dev/pkg/gofr/http"
+	"gofr.dev/pkg/gofr/logging"
 	"gofr.dev/pkg/gofr/testutil"
 )
 
@@ -795,6 +796,45 @@ func Test_CreateHandler_AutoIncrementAndErrors(t *testing.T) {
 
 			assert.Equal(t, tc.expResp, resp)
 			assert.Equal(t, tc.expErr, errString(err))
+		})
+	}
+}
+
+// Test_CreateHandler_NotNullIsBadRequest pins that an empty or null not_null field is a client error
+// (HTTP 400, logged at INFO), not a 500 logged at ERROR.
+func Test_CreateHandler_NotNullIsBadRequest(t *testing.T) {
+	tests := []struct {
+		desc        string
+		object      any
+		reqBody     []byte
+		needDialect bool
+		expErr      string
+	}{
+		{"empty string", &autoIncrementEntity{}, []byte(`{"name":""}`), true, "field cannot be empty: name"},
+		{"null interface field", &requiredMetaEntity{}, []byte(`{"id":1}`), false, "field cannot be null: meta"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.desc, func(t *testing.T) {
+			e, err := scanEntity(tc.object)
+			require.NoError(t, err)
+
+			c, mocks := container.NewMockContainer(t)
+			if tc.needDialect {
+				mocks.SQL.ExpectDialect().WillReturnString("mysql")
+			}
+
+			ctx := createTestContext(http.MethodPost, "/"+e.restPath, "", tc.reqBody, c)
+
+			_, err = e.Create(ctx)
+
+			require.Error(t, err)
+			assert.Equal(t, tc.expErr, err.Error())
+
+			statusErr, ok := err.(interface{ StatusCode() int })
+			require.True(t, ok, "the returned error must carry a status code")
+			assert.Equal(t, http.StatusBadRequest, statusErr.StatusCode())
+			assert.Equal(t, logging.INFO, logging.GetLogLevelForError(err))
 		})
 	}
 }

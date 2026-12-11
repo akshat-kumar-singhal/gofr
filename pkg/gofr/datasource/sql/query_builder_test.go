@@ -1,12 +1,15 @@
 package sql
 
 import (
+	"net/http"
 	"testing"
 	"time"
 	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"gofr.dev/pkg/gofr/logging"
 )
 
 func Test_InsertQuery_Success(t *testing.T) {
@@ -113,6 +116,39 @@ func Test_InsertQuery_Error(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := InsertQuery(tc.dialect, tc.tableName, tc.fieldNames, tc.values, tc.constraints)
 			require.Error(t, err)
+		})
+	}
+}
+
+// Test_InsertQuery_NotNullIsBadRequest pins that a not_null violation is a client error: the
+// returned error maps to HTTP 400, is logged at INFO, keeps its message and still unwraps to
+// the sentinel. Previously it was a plain wrapped error, so the responder answered 500.
+func Test_InsertQuery_NotNullIsBadRequest(t *testing.T) {
+	tests := []struct {
+		name     string
+		value    any
+		sentinel error
+		message  string
+	}{
+		{"empty string", "", errFieldCannotBeEmpty, "field cannot be empty: f"},
+		{"zero int", 0, errFieldCannotBeZero, "field cannot be zero: f"},
+		{"zero uint", uint(0), errFieldCannotBeZero, "field cannot be zero: f"},
+		{"zero float", 0.0, errFieldCannotBeZero, "field cannot be zero: f"},
+		{"nil value", nil, errFieldCannotBeNull, "field cannot be null: f"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := InsertQuery("mysql", "t", []string{"f"}, []any{tc.value}, map[string]FieldConstraints{"f": {NotNull: true}})
+
+			require.Error(t, err)
+
+			statusErr, ok := err.(interface{ StatusCode() int })
+			require.True(t, ok, "the top-level error must carry a status code")
+			assert.Equal(t, http.StatusBadRequest, statusErr.StatusCode())
+			assert.Equal(t, logging.INFO, logging.GetLogLevelForError(err))
+			require.ErrorIs(t, err, tc.sentinel)
+			assert.Equal(t, tc.message, err.Error())
 		})
 	}
 }

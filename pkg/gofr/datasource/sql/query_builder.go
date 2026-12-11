@@ -3,8 +3,11 @@ package sql
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 	"strings"
+
+	"gofr.dev/pkg/gofr/logging"
 )
 
 var (
@@ -12,6 +15,22 @@ var (
 	errFieldCannotBeZero  = errors.New("field cannot be zero")
 	errFieldCannotBeNull  = errors.New("field cannot be null")
 )
+
+// notNullError is returned for a value that cannot satisfy a not_null field. The caller sent a bad
+// value, so it is a 400 logged at INFO rather than the 500 at ERROR a plain error gets. The
+// responder type-asserts the top-level error, so it must not be wrapped further.
+type notNullError struct {
+	base  error
+	field string
+}
+
+func (e notNullError) Error() string { return fmt.Sprintf("%v: %s", e.base, e.field) }
+
+func (e notNullError) Unwrap() error { return e.base }
+
+func (notNullError) StatusCode() int { return http.StatusBadRequest }
+
+func (notNullError) LogLevel() logging.Level { return logging.INFO }
 
 type FieldConstraints struct {
 	AutoIncrement bool
@@ -118,7 +137,7 @@ func validateNotNull(fieldName string, value any, isNotNull bool) error {
 
 func validateStringNotNull(fieldName string, value any) error {
 	if reflect.ValueOf(value).String() == "" {
-		return fmt.Errorf("%w: %s", errFieldCannotBeEmpty, fieldName)
+		return notNullError{base: errFieldCannotBeEmpty, field: fieldName}
 	}
 
 	return nil
@@ -126,7 +145,7 @@ func validateStringNotNull(fieldName string, value any) error {
 
 func validateIntNotNull(fieldName string, value any) error {
 	if reflect.ValueOf(value).Int() == 0 {
-		return fmt.Errorf("%w: %s", errFieldCannotBeZero, fieldName)
+		return notNullError{base: errFieldCannotBeZero, field: fieldName}
 	}
 
 	return nil
@@ -136,7 +155,7 @@ func validateIntNotNull(fieldName string, value any) error {
 // panics for unsigned values, so these must use reflect.Value.Uint().
 func validateUintNotNull(fieldName string, value any) error {
 	if reflect.ValueOf(value).Uint() == 0 {
-		return fmt.Errorf("%w: %s", errFieldCannotBeZero, fieldName)
+		return notNullError{base: errFieldCannotBeZero, field: fieldName}
 	}
 
 	return nil
@@ -144,7 +163,7 @@ func validateUintNotNull(fieldName string, value any) error {
 
 func validateFloatNotNull(fieldName string, value any) error {
 	if reflect.ValueOf(value).Float() == 0.0 {
-		return fmt.Errorf("%w: %s", errFieldCannotBeZero, fieldName)
+		return notNullError{base: errFieldCannotBeZero, field: fieldName}
 	}
 
 	return nil
@@ -156,14 +175,14 @@ func validateDefaultNotNull(fieldName string, value any) error {
 	// An untyped-nil interface has no underlying value at all, which for a
 	// NOT NULL column is a null.
 	if v.Kind() == reflect.Invalid {
-		return fmt.Errorf("%w: %s", errFieldCannotBeNull, fieldName)
+		return notNullError{base: errFieldCannotBeNull, field: fieldName}
 	}
 
 	// reflect.Value.IsNil panics on non-nillable kinds (bool, struct such as
 	// time.Time, array, uintptr, complex, ...). Those can never be nil, so the
 	// nil check only runs for the kinds where IsNil is defined.
 	if isNillableKind(v.Kind()) && v.IsNil() {
-		return fmt.Errorf("%w: %s", errFieldCannotBeNull, fieldName)
+		return notNullError{base: errFieldCannotBeNull, field: fieldName}
 	}
 
 	return nil

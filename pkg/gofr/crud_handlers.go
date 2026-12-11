@@ -4,10 +4,12 @@ import (
 	stdsql "database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 
 	"gofr.dev/pkg/gofr/datasource/sql"
 	gofrHTTP "gofr.dev/pkg/gofr/http"
+	"gofr.dev/pkg/gofr/logging"
 )
 
 var (
@@ -17,6 +19,18 @@ var (
 	errFieldCannotBeNull = errors.New("field cannot be null")
 	errInvalidSQLTag     = errors.New("invalid sql tag")
 )
+
+// nullFieldError is the 400, logged at INFO, for a nil not_null field; it mirrors the error the sql
+// package returns for an empty or zero value, and keeps the same message.
+type nullFieldError struct{ field string }
+
+func (e nullFieldError) Error() string { return fmt.Sprintf("%v: %s", errFieldCannotBeNull, e.field) }
+
+func (nullFieldError) Unwrap() error { return errFieldCannotBeNull }
+
+func (nullFieldError) StatusCode() int { return http.StatusBadRequest }
+
+func (nullFieldError) LogLevel() logging.Level { return logging.INFO }
 
 type Create interface {
 	Create(c *Context) (any, error)
@@ -194,7 +208,7 @@ func (e *entity) bindAndValidateEntity(c *Context) (any, error) {
 		fieldName := toSnakeCase(field.Name)
 
 		if e.constraints[fieldName].NotNull && reflect.ValueOf(newEntity).Elem().Field(i).Interface() == nil {
-			return nil, fmt.Errorf("%w: %s", errFieldCannotBeNull, fieldName)
+			return nil, nullFieldError{field: fieldName}
 		}
 	}
 
