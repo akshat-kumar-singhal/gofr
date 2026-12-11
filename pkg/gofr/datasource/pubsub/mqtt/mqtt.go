@@ -108,13 +108,28 @@ func New(config *Config, logger Logger, metrics Metrics) *MQTT {
 	return &MQTT{Client: client, config: config, logger: logger, subscriptions: subs, mu: mu, metrics: metrics}
 }
 
+// waitRetry waits for d and reports whether it elapsed; it returns false as soon as ctx is done.
+func waitRetry(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 // Subscribe returns the next message on the topic, subscribing to it on the broker on the first call.
 // It returns nil, nil when ctx is done or when Unsubscribe is called for the topic while it waits.
 // Unsubscribe is only final for a caller that then stops calling Subscribe: the next call subscribes
 // to the topic again, and the subscriber loop behind app.Subscribe makes that call.
 func (m *MQTT) Subscribe(ctx context.Context, topic string) (*pubsub.Message, error) {
 	if !m.Client.IsConnected() {
-		time.Sleep(defaultRetryTimeout)
+		if !waitRetry(ctx, defaultRetryTimeout) {
+			return nil, nil
+		}
 
 		return nil, errClientNotConnected
 	}

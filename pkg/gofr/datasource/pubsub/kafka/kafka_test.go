@@ -691,6 +691,31 @@ func TestKafkaClient_CreateTopic(t *testing.T) {
 	})
 }
 
+func TestKafkaClient_Subscribe_NotConnected_CanceledCtx(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockConnection := NewMockConnection(ctrl)
+
+	k := &kafkaClient{
+		dialer: &kafka.Dialer{},
+		conn:   &multiConn{conns: []Connection{mockConnection}},
+		logger: logging.NewMockLogger(logging.DEBUG),
+	}
+
+	mockConnection.EXPECT().Controller().Return(kafka.Broker{}, errClientNotConnected).AnyTimes()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	start := time.Now()
+	msg, err := k.Subscribe(ctx, "test")
+
+	require.NoError(t, err)
+	assert.Nil(t, msg)
+	assert.Less(t, time.Since(start), defaultRetryTimeout/2)
+}
+
 func TestKafkaClient_Subscribe_NotConnected(t *testing.T) {
 	var (
 		msg *pubsub.Message

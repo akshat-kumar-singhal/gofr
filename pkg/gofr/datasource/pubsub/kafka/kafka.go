@@ -202,9 +202,27 @@ func (k *kafkaClient) Query(ctx context.Context, query string, args ...any) ([]b
 	return k.readMessages(readCtx, reader, limit)
 }
 
+// waitRetry waits for d and reports whether it elapsed; it returns false as soon as ctx is done.
+func waitRetry(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// Subscribe returns the next message on the topic. While the client is not connected it waits
+// defaultRetryTimeout and returns errClientNotConnected; it returns nil, nil instead as soon as
+// ctx is done during that wait.
 func (k *kafkaClient) Subscribe(ctx context.Context, topic string) (*pubsub.Message, error) {
 	if !k.ensureConnected(ctx) {
-		time.Sleep(defaultRetryTimeout)
+		if !waitRetry(ctx, defaultRetryTimeout) {
+			return nil, nil
+		}
 
 		return nil, errClientNotConnected
 	}
