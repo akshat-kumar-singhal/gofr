@@ -646,7 +646,7 @@ func Test_HealthCheck_PropagatesContext(t *testing.T) {
 	require.True(t, mockDeps.ctrl.Satisfied(), "health-check query was not executed")
 }
 
-func TestHealth_JSONUsesStatusKey(t *testing.T) {
+func Test_Health_JSONUsesStatusKey(t *testing.T) {
 	b, err := json.Marshal(Health{Status: "UP", Details: map[string]any{"host": "h"}})
 	require.NoError(t, err)
 
