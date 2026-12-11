@@ -24,6 +24,8 @@ func tracerName(ds any) string {
 		{func(d any) bool { _, ok := d.(container.ArangoDB); return ok }, "gofr-arangodb"},
 		{func(d any) bool { _, ok := d.(container.Clickhouse); return ok }, "gofr-clickhouse"},
 		{func(d any) bool { _, ok := d.(container.OracleDB); return ok }, "gofr-oracle"},
+		// Cassandra and ScyllaDB share a method set, so either arm matches both; AddCassandra and
+		// AddScyllaDB name their tracer explicitly through instrumentDatasourceAs.
 		{func(d any) bool { _, ok := d.(container.CassandraWithContext); return ok }, "gofr-cassandra"},
 		{func(d any) bool { _, ok := d.(container.KVStore); return ok }, "gofr-kvstore"},
 		{func(d any) bool { _, ok := d.(container.Solr); return ok }, "gofr-solr"},
@@ -47,8 +49,15 @@ func tracerName(ds any) string {
 }
 
 // instrumentDatasource sets up logging, metrics, tracing, and connection for a datasource
-// using duck typing. Each datasource only needs to implement the methods it supports.
+// using duck typing, naming the tracer from the datasource's shape.
 func (a *App) instrumentDatasource(ds any) {
+	a.instrumentDatasourceAs(ds, tracerName(ds))
+}
+
+// instrumentDatasourceAs is instrumentDatasource with an explicit tracer name, for datasources whose
+// method set cannot tell them apart from another one. Each datasource only needs to implement the
+// methods it supports.
+func (a *App) instrumentDatasourceAs(ds any, name string) {
 	if l, ok := ds.(interface{ UseLogger(any) }); ok {
 		l.UseLogger(a.Logger())
 	}
@@ -58,7 +67,7 @@ func (a *App) instrumentDatasource(ds any) {
 	}
 
 	if t, ok := ds.(interface{ UseTracer(any) }); ok {
-		if name := tracerName(ds); name != "" {
+		if name != "" {
 			t.UseTracer(otel.GetTracerProvider().Tracer(name))
 		} else {
 			// Log only the type (never the datasource value, which may hold secrets) so tracing gaps
@@ -168,7 +177,7 @@ func (a *App) UseMongo(db container.Mongo) {
 
 // AddCassandra sets the Cassandra datasource in the app's container.
 func (a *App) AddCassandra(db container.CassandraWithContext) {
-	a.instrumentDatasource(db)
+	a.instrumentDatasourceAs(db, "gofr-cassandra")
 	a.container.Cassandra = db
 }
 
@@ -198,7 +207,7 @@ func (a *App) AddOpenTSDB(db container.OpenTSDB) {
 
 // AddScyllaDB sets the ScyllaDB datasource in the app's container.
 func (a *App) AddScyllaDB(db container.ScyllaDB) {
-	a.instrumentDatasource(db)
+	a.instrumentDatasourceAs(db, "gofr-scylladb")
 	a.container.ScyllaDB = db
 }
 

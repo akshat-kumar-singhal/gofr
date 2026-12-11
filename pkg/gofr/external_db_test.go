@@ -10,6 +10,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/mock/gomock"
 
 	"gofr.dev/pkg/gofr/config"
@@ -493,6 +496,57 @@ func TestApp_AddScyllaDB(t *testing.T) {
 	app.AddScyllaDB(mock)
 
 	assert.Equal(t, mock, app.container.ScyllaDB)
+}
+
+// cassandraShapedScylla has the method set of the real scylladb client, which is a superset of
+// container.ScyllaDB and also satisfies container.CassandraWithContext.
+type cassandraShapedScylla struct {
+	*container.MockCassandraWithContext
+
+	tracer trace.Tracer
+}
+
+func (c *cassandraShapedScylla) UseTracer(t any) { c.tracer, _ = t.(trace.Tracer) }
+
+// tracerScopeFor registers a Cassandra-shaped client with add on a fresh app and returns the
+// instrumentation scope of a span started on the tracer the app handed to it.
+func tracerScopeFor(t *testing.T, add func(*App, *cassandraShapedScylla)) string {
+	t.Helper()
+
+	testutil.NewServerConfigs(t)
+
+	app := New()
+	ctrl := gomock.NewController(t)
+	fake := &cassandraShapedScylla{MockCassandraWithContext: container.NewMockCassandraWithContext(ctrl)}
+
+	sr := tracetest.NewSpanRecorder()
+	prev := otel.GetTracerProvider()
+
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr)))
+	t.Cleanup(func() { otel.SetTracerProvider(prev) })
+
+	add(app, fake)
+
+	require.NotNil(t, fake.tracer)
+
+	_, span := fake.tracer.Start(t.Context(), "op")
+	span.End()
+
+	require.Len(t, sr.Ended(), 1)
+
+	return sr.Ended()[0].InstrumentationScope().Name
+}
+
+func TestApp_AddScyllaDB_UsesScyllaTracerForCassandraShapedClient(t *testing.T) {
+	scope := tracerScopeFor(t, func(a *App, f *cassandraShapedScylla) { a.AddScyllaDB(f) })
+
+	assert.Equal(t, "gofr-scylladb", scope)
+}
+
+func TestApp_AddCassandra_UsesCassandraTracerForCassandraShapedClient(t *testing.T) {
+	scope := tracerScopeFor(t, func(a *App, f *cassandraShapedScylla) { a.AddCassandra(f) })
+
+	assert.Equal(t, "gofr-cassandra", scope)
 }
 
 var errCloseExisting = errors.New("test: close failed")
