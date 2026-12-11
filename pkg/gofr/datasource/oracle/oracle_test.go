@@ -1114,3 +1114,53 @@ func Test_Select_InvalidDestType_Cases(t *testing.T) {
 		})
 	}
 }
+
+func newUnconnectedClient(t *testing.T) *Client {
+	t.Helper()
+
+	ctrl := gomock.NewController(t)
+	mockLogger := NewMockLogger(ctrl)
+
+	c := New(&Config{Host: ""})
+	c.UseLogger(mockLogger)
+
+	mockLogger.EXPECT().Errorf("invalid OracleDB host: host is empty")
+
+	c.Connect()
+
+	return c
+}
+
+func TestClient_Exec_NoConnection(t *testing.T) {
+	c := newUnconnectedClient(t)
+
+	var err error
+
+	require.NotPanics(t, func() { err = c.Exec(t.Context(), "SELECT 1") })
+	require.ErrorIs(t, err, errNoConnection)
+}
+
+func TestClient_Select_NoConnection(t *testing.T) {
+	c := newUnconnectedClient(t)
+
+	var err error
+
+	require.NotPanics(t, func() { err = c.Select(t.Context(), &[]map[string]any{}, "SELECT 1") })
+	require.ErrorIs(t, err, errNoConnection)
+}
+
+func TestClient_HealthCheck_NoConnection(t *testing.T) {
+	c := newUnconnectedClient(t)
+
+	var (
+		res any
+		err error
+	)
+
+	require.NotPanics(t, func() { res, err = c.HealthCheck(t.Context()) })
+	require.ErrorIs(t, err, errNoConnection)
+
+	h, ok := res.(*Health)
+	require.True(t, ok)
+	assert.Equal(t, StatusDown, h.Status)
+}

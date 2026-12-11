@@ -110,6 +110,10 @@ func (c *Client) Connect() {
 // The method provides a standardized entry point for write and schema operations across gofr’s supported databases,
 // ensuring consistent usage patterns and compatibility with the gofr datasource interface conventions.
 func (c *Client) Exec(ctx context.Context, query string, args ...any) error {
+	if c.conn == nil {
+		return errNoConnection
+	}
+
 	tracedCtx, span := c.addTrace(ctx, "exec", query)
 
 	// Before the call, not after it. `defer f(time.Now())` evaluates its arguments where the defer
@@ -124,6 +128,10 @@ func (c *Client) Exec(ctx context.Context, query string, args ...any) error {
 // The dest parameter should be a pointer to a slice or other suitable container.
 // Query parameters can be passed via args to replace placeholders.
 func (c *Client) Select(ctx context.Context, dest any, query string, args ...any) error {
+	if c.conn == nil {
+		return errNoConnection
+	}
+
 	tracedCtx, span := c.addTrace(ctx, "select", query)
 
 	if reflect.TypeOf(dest).Kind() != reflect.Pointer || reflect.TypeOf(dest).Elem().Kind() != reflect.Slice {
@@ -332,6 +340,12 @@ func (c *Client) HealthCheck(ctx context.Context) (any, error) {
 
 	h.Details["host"] = c.config.Host
 	h.Details["database"] = c.config.Service
+
+	if c.conn == nil {
+		h.Status = StatusDown
+
+		return &h, errNoConnection
+	}
 
 	err := c.conn.Ping(ctx)
 	if err != nil {

@@ -28,6 +28,8 @@ type Oracle interface {
 
 This approach allows users to easily inject any compatible Oracle driver, providing both usability and the flexibility to use multiple databases in a GoFr application.
 
+If the connection could not be set up (for example an empty host or an invalid port), `Exec` and `Select` return the error `oracle connection not established` and the health check reports `DOWN`.
+
 ## Important: Oracle Database Must Exist
 
 **Before running your GoFr application, you must ensure that the Oracle database and the required schema (such as the `users` table) are already created.**
