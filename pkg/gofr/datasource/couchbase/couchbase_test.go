@@ -42,6 +42,26 @@ func TestClient_AddTrace_NoTracerLeavesCallerSpanOpen(t *testing.T) {
 	assert.Equal(t, trace.Span(callerSpan), trace.SpanFromContext(ctx2), "caller's span stays current in the context")
 }
 
+func TestClient_Get_NoTracerLeavesCallerSpanOpen(t *testing.T) {
+	mocks := newTestMocks(t)
+	callerSpan := &endTrackingSpan{}
+	ctx := trace.ContextWithSpan(t.Context(), callerSpan)
+
+	mocks.bucket.EXPECT().DefaultCollection().Return(mocks.collection)
+	mocks.collection.EXPECT().Get("k", gomock.Any()).Return(nil, gocb.ErrDocumentNotFound)
+	mocks.logger.EXPECT().Debug(gomock.Any())
+	mocks.logger.EXPECT().Errorf(gomock.Any(), gomock.Any(), gomock.Any())
+	mocks.metrics.EXPECT().RecordHistogram(gomock.Any(), "app_couchbase_stats", gomock.Any(), gomock.Any()).AnyTimes()
+
+	c := &Client{cluster: mocks.cluster, bucket: mocks.bucket, config: &Config{}, logger: mocks.logger, metrics: mocks.metrics}
+
+	err := c.Get(ctx, "k", &struct{}{})
+
+	require.ErrorIs(t, err, gocb.ErrDocumentNotFound)
+	assert.False(t, callerSpan.ended, "Get must not end the caller's span")
+	assert.False(t, callerSpan.statusSet, "Get must not set status on the caller's span")
+}
+
 var (
 	errMockTransaction = errors.New("transaction failed")
 	errLogic           = errors.New("logic error")
