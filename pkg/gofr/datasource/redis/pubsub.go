@@ -1248,6 +1248,20 @@ func (ps *PubSub) Close() error {
 		ps.cancel() // Stop monitorConnection
 	}
 
+	return ps.closeClient()
+}
+
+// closeClient releases the connection pool of the client dedicated to this PubSub (see NewPubSub).
+// Closing an already closed client is not an error, so Close stays idempotent.
+func (ps *PubSub) closeClient() error {
+	if ps.client == nil {
+		return nil
+	}
+
+	if err := ps.client.Close(); err != nil && !errors.Is(err, redis.ErrClosed) {
+		return err
+	}
+
 	return nil
 }
 

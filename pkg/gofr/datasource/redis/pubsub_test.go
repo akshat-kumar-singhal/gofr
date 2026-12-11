@@ -1551,6 +1551,24 @@ func TestPubSub_UnsubscribeFromRedis_NotExists(t *testing.T) {
 	assert.NotNil(t, psClient)
 }
 
+func TestPubSub_Close_ClosesClient(t *testing.T) {
+	t.Parallel()
+
+	ps, _ := newRecordedPubSub(t, &Config{}, newAnyMetrics(t))
+
+	require.NoError(t, ps.Close())
+	require.ErrorIs(t, ps.client.Ping(t.Context()).Err(), redis.ErrClosed)
+}
+
+func TestPubSub_Close_Twice(t *testing.T) {
+	t.Parallel()
+
+	ps, _ := newRecordedPubSub(t, &Config{}, newAnyMetrics(t))
+
+	require.NoError(t, ps.Close())
+	require.NoError(t, ps.Close())
+}
+
 func TestPubSub_Close_WithSubscriptions(t *testing.T) {
 	t.Parallel()
 
