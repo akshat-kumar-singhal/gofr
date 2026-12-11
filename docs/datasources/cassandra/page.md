@@ -65,6 +65,8 @@ go get gofr.dev/pkg/gofr/datasource/cassandra@latest
 package main
 
 import (
+	"strconv"
+
 	"gofr.dev/pkg/gofr"
 	cassandraPkg "gofr.dev/pkg/gofr/datasource/cassandra"
 )
@@ -80,10 +82,15 @@ type Person struct {
 func main() {
 	app := gofr.New()
 
+	port, err := strconv.Atoi(app.Config.Get("PORT"))
+	if err != nil {
+		app.Logger().Fatalf("invalid PORT: %v", err)
+	}
+
 	config := cassandraPkg.Config{
 		Hosts:    app.Config.Get("HOSTS"),
 		Keyspace: app.Config.Get("KEYSPACE"),
-		Port:     app.Config.Get("PORT"),
+		Port:     port,
 		Username: app.Config.Get("USERNAME"),
 		Password: app.Config.Get("PASSWORD"),
 	}

@@ -1,9 +1,9 @@
 ---
-description: "Use MongoDB with GoFr through the framework's pluggable datasource interface. Insert, find, update, and aggregate documents with traces and metrics."
+description: "Use MongoDB with GoFr through the framework's pluggable datasource interface. Insert, find, update, and delete documents with traces and metrics."
 nextjs:
   metadata:
     title: "MongoDB in GoFr — Document Database Integration"
-    description: "Use MongoDB with GoFr through the framework's pluggable datasource interface. Insert, find, update, and aggregate documents with traces and metrics."
+    description: "Use MongoDB with GoFr through the framework's pluggable datasource interface. Insert, find, update, and delete documents with traces and metrics."
 ---
 
 # MongoDB
@@ -77,7 +77,12 @@ type Person struct {
 func main() {
 	app := gofr.New()
 
-	db := mongo.New(mongo.Config{URI: app.Config.Get("URI"), Database: app.Config.Get("DATABASE"), ConnectionTimeout: app.Config.Get("CONNECTIONTIMEOUT")})
+	timeout, err := time.ParseDuration(app.Config.Get("CONNECTIONTIMEOUT"))
+	if err != nil {
+		app.Logger().Fatalf("invalid CONNECTIONTIMEOUT: %v", err)
+	}
+
+	db := mongo.New(mongo.Config{URI: app.Config.Get("URI"), Database: app.Config.Get("DATABASE"), ConnectionTimeout: timeout})
 
 	// inject the mongo into gofr to use mongoDB across the application
 	// using gofr context

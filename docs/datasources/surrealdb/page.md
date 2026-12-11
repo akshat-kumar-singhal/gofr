@@ -16,7 +16,7 @@ To connect to `SurrealDB`, you need to provide the following environment variabl
 - `PASSWORD`: The password for the specified user.
 - `NAMESPACE`: Top level container in SurrealDB that groups databases.
 - `DATABASE`: The name of the database to connect to.
-- `TLSENABLED`: TLS mode (e.g., disable, require)
+- `TLSENABLED`: `true` to connect over HTTPS, `false` (default) for WebSocket.
 
 `USERNAME` and `PASSWORD` must be set together; leave both empty to connect without signing in. Setting only one of
 them, or a failure to select the namespace/database or to sign in, is treated as a failed connection. GoFr then logs
@@ -70,6 +70,8 @@ The following example demonstrates injecting an SurrealDB instance into a GoFr a
 package main
 
 import (
+	"strconv"
+
 	"gofr.dev/pkg/gofr"
 	"gofr.dev/pkg/gofr/datasource/surrealdb"
 )
@@ -88,14 +90,24 @@ type ErrorResponse struct {
 func main() {
 	app := gofr.New()
 
+	port, err := strconv.Atoi(app.Config.Get("PORT"))
+	if err != nil {
+		app.Logger().Fatalf("invalid PORT: %v", err)
+	}
+
+	tlsEnabled, err := strconv.ParseBool(app.Config.Get("TLSENABLED"))
+	if err != nil {
+		app.Logger().Fatalf("invalid TLSENABLED: %v", err)
+	}
+
 	client := surrealdb.New(&surrealdb.Config{
 		Host:       app.Config.Get("HOST"),
-		Port:       app.Config.Get("PORT"),
+		Port:       port,
 		Username:   app.Config.Get("USERNAME"),
 		Password:   app.Config.Get("PASSWORD"),
 		Namespace:  app.Config.Get("NAMESPACE"),
 		Database:   app.Config.Get("DATABASE"),
-		TLSEnabled: app.Config.Get("TLSENABLED"),
+		TLSEnabled: tlsEnabled,
 	})
 
 	app.AddSurrealDB(client)
