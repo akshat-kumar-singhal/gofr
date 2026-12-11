@@ -126,6 +126,13 @@ func Test_scanEntity(t *testing.T) {
 			resp:  nil,
 			err:   fmt.Errorf("failed to register routes for 'userEntity' struct, %w", errNonPointerObject),
 		},
+		{
+			// Used to panic on entityValue.Field(0), the primary key lookup.
+			desc:  "struct with no fields",
+			input: &struct{}{},
+			resp:  nil,
+			err:   errEntityHasNoFields,
+		},
 	}
 
 	for i, tc := range tests {

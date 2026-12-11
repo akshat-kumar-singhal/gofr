@@ -144,7 +144,7 @@ GoFr assumes that struct fields in snake_case match the database column names.
 
 **3. Primary Key**
 
-The first field of the struct is always used as the primary key for data operations, and its snake_case name is the path parameter in `/entity/{primary_key}`.
+The first field of the struct is always used as the primary key for data operations, and its snake_case name is the path parameter in `/entity/{primary_key}`. A struct with no fields has no primary key and is rejected with an error.
 
 **4. Datatype Conversions**
 

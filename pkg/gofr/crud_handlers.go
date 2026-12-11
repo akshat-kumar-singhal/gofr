@@ -18,6 +18,7 @@ var (
 	errNonPointerObject  = errors.New("passed object is not pointer")
 	errFieldCannotBeNull = errors.New("field cannot be null")
 	errInvalidSQLTag     = errors.New("invalid sql tag")
+	errEntityHasNoFields = errors.New("struct given for AddRESTHandlers has no fields")
 )
 
 // nullFieldError is the 400, logged at INFO, for a nil not_null field; it mirrors the error the sql
@@ -92,6 +93,11 @@ func scanEntity(object any) (*entity, error) {
 	entityType := objType.Elem()
 	if entityType.Kind() != reflect.Struct {
 		return nil, errInvalidObject
+	}
+
+	// The first field is the primary key, so a struct without fields has none.
+	if entityType.NumField() == 0 {
+		return nil, errEntityHasNoFields
 	}
 
 	structName := entityType.Name()
