@@ -3,6 +3,7 @@ package sqs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -307,10 +308,7 @@ func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, 
 
 	queueURL, err := c.getQueueURL(ctx, conn, topic)
 	if err != nil {
-		// Don't log for context cancellation or if it's a transient error
-		if !isContextCanceled(err) && !isConnectionError(err) {
-			c.logger.Errorf("queue %s not found: %v", topic, err)
-		}
+		c.logQueueURLError(topic, err)
 
 		return nil, err
 	}
@@ -376,6 +374,17 @@ func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, 
 	c.metrics.IncrementCounter(ctx, "app_pubsub_subscribe_success_count", "topic", topic)
 
 	return msg, nil
+}
+
+// logQueueURLError logs a getQueueURL failure from Subscribe. A missing queue is reported as such; any other
+// failure is logged with its cause, unless it is a cancellation or a transient connection error.
+func (c *Client) logQueueURLError(topic string, err error) {
+	switch {
+	case errors.Is(err, errQueueNotFound):
+		c.logger.Errorf("queue %s not found: %v", topic, err)
+	case !isContextCanceled(err) && !isConnectionError(err):
+		c.logger.Errorf("failed to get queue URL for %s: %v", topic, err)
+	}
 }
 
 // CreateTopic creates a new SQS queue with the specified name.
@@ -522,7 +531,12 @@ func (c *Client) getQueueURL(ctx context.Context, conn sqsClient, queueName stri
 		QueueName: aws.String(queueName),
 	})
 	if err != nil {
-		return "", errQueueNotFound
+		var notExist *types.QueueDoesNotExist
+		if errors.As(err, &notExist) {
+			return "", fmt.Errorf("%w: %w", errQueueNotFound, err)
+		}
+
+		return "", err
 	}
 
 	// Cache the result

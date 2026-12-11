@@ -160,7 +160,7 @@ func TestClient_Publish_Success(t *testing.T) {
 func TestClient_Publish_GetQueueURLError(t *testing.T) {
 	mockClient := &mockSQSClient{
 		getQueueURLFunc: func(context.Context, *sqs.GetQueueUrlInput) (*sqs.GetQueueUrlOutput, error) {
-			return nil, errMockGetQueueURL
+			return nil, &types.QueueDoesNotExist{}
 		},
 	}
 	client := newTestClient(mockClient)
@@ -229,7 +229,7 @@ func TestClient_Subscribe_NoMessages(t *testing.T) {
 func TestClient_Subscribe_GetQueueURLError(t *testing.T) {
 	mockClient := &mockSQSClient{
 		getQueueURLFunc: func(context.Context, *sqs.GetQueueUrlInput) (*sqs.GetQueueUrlOutput, error) {
-			return nil, errMockGetQueueURL
+			return nil, &types.QueueDoesNotExist{}
 		},
 	}
 	client := newTestClient(mockClient)
@@ -324,7 +324,7 @@ func TestClient_DeleteTopic_Success(t *testing.T) {
 func TestClient_DeleteTopic_GetQueueURLError(t *testing.T) {
 	mockClient := &mockSQSClient{
 		getQueueURLFunc: func(context.Context, *sqs.GetQueueUrlInput) (*sqs.GetQueueUrlOutput, error) {
-			return nil, errMockGetQueueURL
+			return nil, &types.QueueDoesNotExist{}
 		},
 	}
 	client := newTestClient(mockClient)
@@ -396,7 +396,7 @@ func TestClient_Query_NoMessages(t *testing.T) {
 func TestClient_Query_GetQueueURLError(t *testing.T) {
 	mockClient := &mockSQSClient{
 		getQueueURLFunc: func(context.Context, *sqs.GetQueueUrlInput) (*sqs.GetQueueUrlOutput, error) {
-			return nil, errMockGetQueueURL
+			return nil, &types.QueueDoesNotExist{}
 		},
 	}
 	client := newTestClient(mockClient)
