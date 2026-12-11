@@ -544,7 +544,7 @@ app := gofr.New()
     }))
 ```
 
-While subscribing/publishing from Event Hubs make sure to keep the topic-name same as event-hub name. The topic passed to `Subscribe`, `Publish` and `Query` must equal `EventhubName`; a different topic returns the error `topic should be same as Event Hub name`.
+While subscribing/publishing from Event Hubs make sure to keep the topic-name same as event-hub name. The topic passed to `Subscribe`, `Publish` and `Query` must equal `EventhubName`; a different topic returns the error `topic should be same as Event Hub name` (an empty topic passed to `Query` returns `topic name cannot be empty`).
 
 #### Configs
 
