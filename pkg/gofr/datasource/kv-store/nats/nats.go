@@ -226,9 +226,11 @@ func (c *Client) sendOperationStats(start time.Time, methodType, method string, 
 		"operation", methodType)
 }
 
+const microsPerMilli = 1000.0
+
 // durationMS converts d to fractional milliseconds, so sub-millisecond calls are not recorded as 0.
 func durationMS(d time.Duration) float64 {
-	return float64(d.Microseconds()) / float64(time.Millisecond/time.Microsecond)
+	return float64(d.Microseconds()) / microsPerMilli
 }
 
 func (c *Client) addTrace(ctx context.Context, method, key string) trace.Span {
