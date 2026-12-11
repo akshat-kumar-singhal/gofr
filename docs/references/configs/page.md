@@ -654,7 +654,7 @@ This document lists all the configuration options supported by the GoFr framewor
 
 - REDIS_STREAMS_BLOCK_TIMEOUT
 - Blocking duration for reading new messages using Redis `XREADGROUP`. Lower values (1s-2s) provide faster detection but increase CPU usage. Higher values (10s-30s) reduce CPU usage, ideal for batch processing.
-- 5s
+- 1s
 
 ---
 

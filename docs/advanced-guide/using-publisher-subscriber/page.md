@@ -447,7 +447,7 @@ The following configs apply specifically to Redis Pub/Sub behavior. For base Red
 
 - `REDIS_STREAMS_BLOCK_TIMEOUT`
 - Blocking timeout for stream reads. Lower values (1s-2s) = faster detection, higher CPU. Higher values (10s-30s) = lower CPU, higher latency.
-- `5s`
+- `1s`
 - `2s` or `30s`
 
 > **Important**: If `REDIS_STREAMS_CONSUMER_GROUP` is empty or not provided, an error will occur when attempting to subscribe. However, publishing will work correctly without it.
