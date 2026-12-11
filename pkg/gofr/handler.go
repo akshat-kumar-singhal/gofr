@@ -20,6 +20,7 @@ import (
 	"gofr.dev/pkg/gofr/http/response"
 	"gofr.dev/pkg/gofr/logging"
 	"gofr.dev/pkg/gofr/static"
+	gofrWebsocket "gofr.dev/pkg/gofr/websocket"
 )
 
 const colorCodeError = 202 // 202 is red color code
@@ -109,6 +110,14 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result, err = h.serveWithGoroutine(c, spanCtx, r)
 	}
 
+	// The WebSocket middleware hijacked the connection (it set WSConnectionKey): net/http
+	// logs any header or body write to it. Keyed on the context value, not on the Upgrade
+	// header, because an upgrade request to a non-WebSocket route is not hijacked and
+	// must still be answered. Errors were already logged by the serve call above.
+	if r.Context().Value(gofrWebsocket.WSConnectionKey) != nil {
+		return
+	}
+
 	// Handle custom headers if 'result' is a 'Response'. A pointer is handled
 	// equivalently to the value form, otherwise its Headers are silently dropped.
 	switch resp := result.(type) {
@@ -178,8 +187,8 @@ func (h handler) serveInline(c *Context, spanCtx trace.SpanContext) (result any,
 // serveWithGoroutine runs the user handler in a fresh goroutine and waits
 // on a select. Used when h.requestTimeout > 0 (the deadline branch must
 // be able to fire while the handler is still running) or when the request
-// is a WebSocket upgrade (handleWebSocketUpgrade has to see the request
-// after the handler hijacks the connection).
+// is a WebSocket upgrade (which gets no timeout, and whose handler may
+// hijack the connection).
 //
 // The handler outcome is sent through a buffered channel rather than to
 // shared variables, so its (result, err) pair never becomes a location
@@ -233,8 +242,6 @@ func (h handler) serveWithGoroutine(c *Context, spanCtx trace.SpanContext, r *ht
 	case out := <-done:
 		result = out.result
 		err = out.err
-
-		handleWebSocketUpgrade(r)
 	case <-panicked:
 		err = gofrHTTP.ErrorPanicRecovery{}
 	}
@@ -367,12 +374,5 @@ func (h handler) logError(spanCtx trace.SpanContext, err error) {
 		}
 
 		loggerHelper(errorLog)
-	}
-}
-
-func handleWebSocketUpgrade(r *http.Request) {
-	if websocket.IsWebSocketUpgrade(r) {
-		// Do not respond with HTTP headers since this is a WebSocket request
-		return
 	}
 }

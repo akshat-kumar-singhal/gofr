@@ -33,6 +33,7 @@ import (
 	"gofr.dev/pkg/gofr/internal/errhide"
 	"gofr.dev/pkg/gofr/logging"
 	"gofr.dev/pkg/gofr/testutil"
+	"gofr.dev/pkg/gofr/websocket"
 )
 
 var (
@@ -1321,11 +1322,55 @@ func TestHandler_Char_WebSocketBypassesTimeout(t *testing.T) {
 	assert.Equal(t, "{\"data\":\"ws-ok\"}\n", w.Body.String())
 }
 
-// TestHandler_Char_WebSocketStillWritesJSONEnvelope pins a sharp edge: despite
-// the "do not respond with HTTP headers since this is a WebSocket request"
-// comment in handleWebSocketUpgrade, the normal JSON envelope IS still written
-// for an upgrade request whose handler returns without hijacking the
-// connection. handleWebSocketUpgrade is a no-op in both of its branches.
+// failOnWriteRecorder fails the test on any header or body write, as net/http does (with a log
+// line) for a write to a hijacked connection.
+type failOnWriteRecorder struct {
+	*httptest.ResponseRecorder
+	t *testing.T
+}
+
+func (w failOnWriteRecorder) WriteHeader(code int) {
+	w.t.Errorf("WriteHeader(%d) called after a WebSocket upgrade", code)
+}
+
+func (w failOnWriteRecorder) Write(b []byte) (int, error) {
+	w.t.Errorf("Write(%q) called after a WebSocket upgrade", b)
+
+	return len(b), nil
+}
+
+// TestHandler_UpgradedWebSocketWritesNothing pins that once the middleware has hijacked the
+// connection (WSConnectionKey is on the request context) ServeHTTP writes no headers and no body,
+// for a result and for an error, with and without a request timeout.
+func TestHandler_UpgradedWebSocketWritesNothing(t *testing.T) {
+	handlers := map[string]Handler{
+		"result": func(*Context) (any, error) {
+			return response.Response{Data: "ws", Headers: map[string]string{"X-One": "1"}}, nil
+		},
+		"error": func(*Context) (any, error) { return nil, errHookFailed },
+	}
+
+	for name, fn := range handlers {
+		for _, timeout := range []time.Duration{0, time.Minute} {
+			t.Run(fmt.Sprintf("%s/timeout=%v", name, timeout), func(t *testing.T) {
+				r := httptest.NewRequestWithContext(
+					context.WithValue(t.Context(), websocket.WSConnectionKey, "conn-1"), http.MethodGet, "/ws", http.NoBody)
+				r.Header.Set("Connection", "Upgrade")
+				r.Header.Set("Upgrade", "websocket")
+
+				w := failOnWriteRecorder{ResponseRecorder: httptest.NewRecorder(), t: t}
+
+				charHandler(fn, timeout).ServeHTTP(w, r)
+
+				assert.Empty(t, w.Header())
+			})
+		}
+	}
+}
+
+// TestHandler_Char_WebSocketStillWritesJSONEnvelope pins that an upgrade request whose handler
+// returns without the middleware having hijacked the connection (no WSConnectionKey on the
+// context) is still answered with the normal JSON envelope.
 func TestHandler_Char_WebSocketStillWritesJSONEnvelope(t *testing.T) {
 	h := charHandler(func(*Context) (any, error) { return "ws", nil }, 0)
 
