@@ -203,6 +203,12 @@ func (c *Client) HealthCheck(_ context.Context) (any, error) {
 	h.Details["host"] = c.config.URI
 	h.Details["bucket"] = c.config.Bucket
 
+	if c.cluster == nil {
+		h.Status = "DOWN"
+
+		return &h, fmt.Errorf("%w: %w", errStatusDown, errClustertNotInitialized)
+	}
+
 	_, err := c.cluster.Ping(nil)
 	if err != nil {
 		h.Status = "DOWN"

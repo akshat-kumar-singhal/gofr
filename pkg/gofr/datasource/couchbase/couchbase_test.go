@@ -1111,8 +1111,10 @@ func TestClient_HealthCheck(t *testing.T) {
 	tests := []struct {
 		name       string
 		setupMocks func(mocks *testMocks)
+		nilCluster bool
 		wantStatus string
 		wantErr    error
+		wantErrAlt error
 	}{
 		{
 			name: "success: cluster is up",
@@ -1130,6 +1132,14 @@ func TestClient_HealthCheck(t *testing.T) {
 			wantStatus: "DOWN",
 			wantErr:    errStatusDown,
 		},
+		{
+			name:       "error: cluster not initialized",
+			setupMocks: func(_ *testMocks) {},
+			nilCluster: true,
+			wantStatus: "DOWN",
+			wantErr:    errStatusDown,
+			wantErrAlt: errClustertNotInitialized,
+		},
 	}
 
 	for _, tt := range tests {
@@ -1138,16 +1148,24 @@ func TestClient_HealthCheck(t *testing.T) {
 			tt.setupMocks(mocks)
 
 			client := &Client{
-				cluster: mocks.cluster,
 				config: &Config{
 					Host:   "localhost",
 					Bucket: "gofr",
 				},
 			}
 
+			if !tt.nilCluster {
+				client.cluster = mocks.cluster
+			}
+
 			health, err := client.HealthCheck(t.Context())
 
 			require.ErrorIs(t, err, tt.wantErr)
+
+			if tt.wantErrAlt != nil {
+				require.ErrorIs(t, err, tt.wantErrAlt)
+			}
+
 			assert.Equal(t, tt.wantStatus, health.(*Health).Status)
 		})
 	}
