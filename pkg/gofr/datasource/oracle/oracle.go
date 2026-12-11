@@ -72,6 +72,14 @@ func (c *Client) UseTracer(tracer any) {
 }
 
 func (c *Client) Connect() {
+	if c.metrics != nil {
+		oracleBuckets := []float64{
+			50, 75, 100, 125, 150, 200, 300, 500, 750, 1000, 2000, 3000, 5000, 7500, 10000, // 50µs-10ms
+			25000, 50000, 100000, 250000, 500000, 1000000, 5000000, 10000000, 30000000, 60000000, 120000000, 180000000, // 25ms-3min
+		}
+		c.metrics.NewHistogram("app_oracle_stats", "Response time of Oracle queries in microseconds.", oracleBuckets...)
+	}
+
 	// Validation: check if host is non-empty.
 	if c.config.Host == "" {
 		c.logger.Errorf("invalid OracleDB host: host is empty")
@@ -319,6 +327,11 @@ func (c *Client) sendOperationStats(start time.Time, methodType, query, method s
 		Duration: duration,
 		Args:     args,
 	})
+
+	if c.metrics != nil {
+		c.metrics.RecordHistogram(context.Background(), "app_oracle_stats", float64(duration),
+			"hostname", c.config.Host, "database", c.config.Service, "type", method)
+	}
 
 	if span != nil {
 		defer span.End()

@@ -38,6 +38,8 @@ func getOracleTestConnection(t *testing.T) (*MockConnection, *MockLogger, Client
 	mockMetric := NewMockMetrics(ctrl)
 	mockLogger := NewMockLogger(ctrl)
 
+	mockMetric.EXPECT().RecordHistogram(gomock.Any(), "app_oracle_stats", gomock.Any(), gomock.Any()).AnyTimes()
+
 	c := Client{conn: mockConn, config: Config{
 		Host:     "localhost",
 		Port:     1521,
@@ -288,6 +290,8 @@ func Test_sendOperationStats_WithAndWithoutSpan(t *testing.T) {
 	c.UseLogger(mockLogger)
 
 	c.UseMetrics(mockMetrics)
+
+	mockMetrics.EXPECT().RecordHistogram(gomock.Any(), "app_oracle_stats", gomock.Any(), gomock.Any()).AnyTimes()
 
 	mockLogger.EXPECT().Debug(gomock.Any())
 
@@ -1129,6 +1133,49 @@ func newUnconnectedClient(t *testing.T) *Client {
 	c.Connect()
 
 	return c
+}
+
+func TestClient_Connect_RegistersHistogram(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockLogger := NewMockLogger(ctrl)
+	mockMetrics := NewMockMetrics(ctrl)
+
+	c := New(&Config{Host: ""})
+	c.UseLogger(mockLogger)
+	c.UseMetrics(mockMetrics)
+
+	mockLogger.EXPECT().Errorf("invalid OracleDB host: host is empty")
+	mockMetrics.EXPECT().NewHistogram("app_oracle_stats", gomock.Any(), gomock.Any()).MinTimes(1)
+
+	c.Connect()
+}
+
+func TestClient_Exec_RecordsHistogram(t *testing.T) {
+	mockConn, mockLogger, c := getOracleTestConnection(t)
+	mockMetrics := NewMockMetrics(gomock.NewController(t))
+	c.metrics = mockMetrics
+
+	mockConn.EXPECT().Exec(gomock.Any(), "SELECT 1").Return(nil)
+	mockLogger.EXPECT().Debug(gomock.Any())
+	mockMetrics.EXPECT().RecordHistogram(gomock.Any(), "app_oracle_stats", gomock.Any(),
+		"hostname", "localhost", "database", "FREEPDB1", "type", "exec")
+
+	require.NoError(t, c.Exec(t.Context(), "SELECT 1"))
+}
+
+func TestClient_Select_RecordsHistogram(t *testing.T) {
+	mockConn, mockLogger, c := getOracleTestConnection(t)
+	mockMetrics := NewMockMetrics(gomock.NewController(t))
+	c.metrics = mockMetrics
+
+	dest := &[]map[string]any{}
+
+	mockConn.EXPECT().Select(gomock.Any(), dest, "SELECT 1").Return(nil)
+	mockLogger.EXPECT().Debug(gomock.Any())
+	mockMetrics.EXPECT().RecordHistogram(gomock.Any(), "app_oracle_stats", gomock.Any(),
+		"hostname", "localhost", "database", "FREEPDB1", "type", "select")
+
+	require.NoError(t, c.Select(t.Context(), dest, "SELECT 1"))
 }
 
 func TestClient_Exec_NoConnection(t *testing.T) {

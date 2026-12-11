@@ -30,6 +30,9 @@ This approach allows users to easily inject any compatible Oracle driver, provid
 
 If the connection could not be set up (for example an empty host or an invalid port), `Exec` and `Select` return the error `oracle connection not established` and the health check reports `DOWN`.
 
+## Metrics
+`Exec` and `Select` record the `app_oracle_stats` histogram (response time in microseconds) with the labels `hostname`, `database` and `type` (`exec` or `select`). Statements run inside a transaction are logged but not recorded.
+
 ## Important: Oracle Database Must Exist
 
 **Before running your GoFr application, you must ensure that the Oracle database and the required schema (such as the `users` table) are already created.**
