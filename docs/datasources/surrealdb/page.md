@@ -95,7 +95,7 @@ func main() {
 		app.Logger().Fatalf("invalid PORT: %v", err)
 	}
 
-	tlsEnabled, err := strconv.ParseBool(app.Config.Get("TLSENABLED"))
+	tlsEnabled, err := strconv.ParseBool(app.Config.GetOrDefault("TLSENABLED", "false"))
 	if err != nil {
 		app.Logger().Fatalf("invalid TLSENABLED: %v", err)
 	}

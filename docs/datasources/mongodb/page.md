@@ -12,7 +12,7 @@ nextjs:
 To connect to `MongoDB`, you need to provide the following environment variables:
 - `URI`: Mongodb server URL that the client connects to.
 - `DATABASE`: The name of the database to connect to.
-- `CONNECTIONTIMEOUT`: The maximum time the client will wait while trying to establish a connection.
+- `CONNECTIONTIMEOUT`: The maximum time the client will wait while trying to establish a connection, as a Go duration such as `10s`. Defaults to `5s`.
 
 If MongoDB is unreachable at startup, GoFr logs the error and keeps the client; the health check reports `DOWN` (with the connection error in `details.error`, after at most `ConnectionTimeout`, 5 seconds by default) until the server becomes reachable, after which operations and the `app_mongo_stats` metric work without a restart. While the server is down, an operation fails after the caller's context deadline or the driver's server-selection timeout (30 seconds by default); it does not fail immediately and does not panic. Set [`REQUEST_TIMEOUT`](/docs/references/configs) so that HTTP handlers give up at that deadline instead: without it, every request that reaches MongoDB during the outage holds its goroutine for the full server-selection timeout. Set `ConnectionTimeout` below `REQUEST_TIMEOUT`: if the request deadline is shorter, it cuts the health check off and `/.well-known/health` returns `408` instead of the health status. `StartSession` is the exception: the driver creates sessions lazily, so it returns a session without an error while the server is down, and the first operation in that session fails instead. With wrong credentials, operations fail at once with the driver's authentication error, and the health check reports `DOWN` with that error.
 
@@ -77,7 +77,7 @@ type Person struct {
 func main() {
 	app := gofr.New()
 
-	timeout, err := time.ParseDuration(app.Config.Get("CONNECTIONTIMEOUT"))
+	timeout, err := time.ParseDuration(app.Config.GetOrDefault("CONNECTIONTIMEOUT", "5s"))
 	if err != nil {
 		app.Logger().Fatalf("invalid CONNECTIONTIMEOUT: %v", err)
 	}

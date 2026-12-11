@@ -498,7 +498,7 @@ func TestApp_AddScyllaDB(t *testing.T) {
 	assert.Equal(t, mock, app.container.ScyllaDB)
 }
 
-// cassandraShapedScylla has the method set of the real scylladb client, which is a superset of
+// cassandraShapedScylla has the query methods plus UseTracer of the real scylladb client, which is a superset of
 // container.ScyllaDB and also satisfies container.CassandraWithContext.
 type cassandraShapedScylla struct {
 	*container.MockCassandraWithContext
