@@ -12,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 // Error variables for the couchbase package.
@@ -482,8 +483,9 @@ func (c *Client) Close(opts any) error {
 // addTrace adds a trace to the context.
 func (c *Client) addTrace(ctx context.Context, method, statement string) (context.Context, trace.Span) {
 	if c.tracer == nil {
-		// Return a no-op span when tracer is not available
-		return ctx, trace.SpanFromContext(ctx)
+		// Return a no-op span when tracer is not available; returning the caller's span
+		// would let finishSpan end it.
+		return ctx, noop.Span{}
 	}
 
 	// Set the span attributes following OpenTelemetry semantic conventions

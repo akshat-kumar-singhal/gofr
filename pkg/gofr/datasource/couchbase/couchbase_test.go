@@ -10,9 +10,37 @@ import (
 	"github.com/couchbase/gocb/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 	"go.uber.org/mock/gomock"
 )
+
+// endTrackingSpan records whether the caller's span was ended or had its status set.
+type endTrackingSpan struct {
+	noop.Span
+
+	ended     bool
+	statusSet bool
+}
+
+func (s *endTrackingSpan) End(...trace.SpanEndOption) { s.ended = true }
+
+func (s *endTrackingSpan) SetStatus(codes.Code, string) { s.statusSet = true }
+
+func TestClient_AddTrace_NoTracerLeavesCallerSpanOpen(t *testing.T) {
+	callerSpan := &endTrackingSpan{}
+	ctx := trace.ContextWithSpan(t.Context(), callerSpan)
+
+	c := &Client{config: &Config{Bucket: "gofr"}}
+
+	ctx2, span := c.addTrace(ctx, "Get", "k")
+	c.finishSpan(span, errLogic)
+
+	assert.False(t, callerSpan.ended, "finishSpan must not end the caller's span")
+	assert.False(t, callerSpan.statusSet, "finishSpan must not set status on the caller's span")
+	assert.Equal(t, trace.Span(callerSpan), trace.SpanFromContext(ctx2), "caller's span stays current in the context")
+}
 
 var (
 	errMockTransaction = errors.New("transaction failed")
