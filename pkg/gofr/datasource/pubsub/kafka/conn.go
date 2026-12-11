@@ -43,6 +43,31 @@ func (k *kafkaClient) initialize(ctx context.Context) error {
 
 	k.logger.Logf("connected to %d Kafka brokers", len(conns))
 
+	if err := k.installConnection(dialer, multi, writer); err != nil {
+		return err
+	}
+
+	// retryConnect calls initialize from its own goroutine, so this swap can
+	// land while a Subscribe is reading or growing the map. Take k.mu for it,
+	// the same lock Subscribe uses, and keep any readers a concurrent
+	// Subscribe already created rather than dropping them on the floor —
+	// their committers are already handed out to callers.
+	k.mu.Lock()
+
+	if k.reader == nil {
+		k.reader = reader
+	}
+
+	k.mu.Unlock()
+
+	return nil
+}
+
+// installConnection publishes the dialer, admin pool and writer under connMu.
+// When the client is already closed it closes the pool and writer it was given instead,
+// and it closes the pool it replaces: reconnectAdminLocked may have installed one before
+// the first dial of initialize succeeded.
+func (k *kafkaClient) installConnection(dialer *kafka.Dialer, multi *multiConn, writer Writer) error {
 	k.connMu.Lock()
 
 	// Close only signals the retry goroutine; it cannot interrupt a dial
@@ -59,6 +84,8 @@ func (k *kafkaClient) initialize(ctx context.Context) error {
 	default:
 	}
 
+	old := k.conn
+
 	k.dialer = dialer
 	k.conn = multi
 
@@ -67,20 +94,15 @@ func (k *kafkaClient) initialize(ctx context.Context) error {
 	// Publish, Close and Health can all be reading concurrently.
 	k.writer = writer
 
-	k.connMu.Unlock()
-
-	// retryConnect calls initialize from its own goroutine, so this swap can
-	// land while a Subscribe is reading or growing the map. Take k.mu for it,
-	// the same lock Subscribe uses, and keep any readers a concurrent
-	// Subscribe already created rather than dropping them on the floor —
-	// their committers are already handed out to callers.
-	k.mu.Lock()
-
-	if k.reader == nil {
-		k.reader = reader
+	// Close the replaced pool while still holding connMu, as reconnectAdminLocked does:
+	// every admin entry point reads k.conn under connMu.RLock.
+	if old != nil {
+		if err := old.Close(); err != nil {
+			k.logger.Errorf("failed to close replaced kafka admin connections: %v", err)
+		}
 	}
 
-	k.mu.Unlock()
+	k.connMu.Unlock()
 
 	return nil
 }
@@ -145,15 +167,54 @@ type multiConn struct {
 	conns  []Connection
 	dialer *kafka.Dialer
 	mu     sync.RWMutex
+
+	// dial opens a connection to the controller; nil means dialer.DialContext.
+	// It is a seam so tests do not touch the network.
+	dial func(ctx context.Context, network, addr string) (Connection, error)
+}
+
+// snapshot returns a copy of conns taken under the read lock, so callers can
+// call into the connections (which may block) without holding m.mu.
+func (m *multiConn) snapshot() []Connection {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	return append([]Connection(nil), m.conns...)
+}
+
+// dialController opens a connection to addr and adds it to the pool.
+func (m *multiConn) dialController(addr string) (Connection, error) {
+	var (
+		conn Connection
+		err  error
+	)
+
+	if m.dial != nil {
+		conn, err = m.dial(context.Background(), "tcp", addr)
+	} else {
+		conn, err = m.dialer.DialContext(context.Background(), "tcp", addr)
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	m.mu.Lock()
+	m.conns = append(m.conns, conn)
+	m.mu.Unlock()
+
+	return conn, nil
 }
 
 func (m *multiConn) Controller() (kafka.Broker, error) {
-	if len(m.conns) == 0 {
+	conns := m.snapshot()
+
+	if len(conns) == 0 {
 		return kafka.Broker{}, errNoActiveConnections
 	}
 
 	// Try all connections until we find one that works
-	for _, conn := range m.conns {
+	for _, conn := range conns {
 		if conn == nil {
 			continue
 		}
@@ -167,83 +228,60 @@ func (m *multiConn) Controller() (kafka.Broker, error) {
 	return kafka.Broker{}, errNoActiveConnections
 }
 
-func (m *multiConn) CreateTopics(topics ...kafka.TopicConfig) error {
+// controllerConn returns the pooled connection to the current controller, dialing
+// and pooling a new one when none matches.
+func (m *multiConn) controllerConn() (Connection, error) {
 	controller, err := m.Controller()
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	controllerAddr := net.JoinHostPort(controller.Host, strconv.Itoa(controller.Port))
 
 	controllerResolvedAddr, err := net.ResolveTCPAddr("tcp", controllerAddr)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	for _, conn := range m.conns {
+	for _, conn := range m.snapshot() {
 		if conn == nil {
 			continue
 		}
 
+		// Match IP (after resolution) and Port
 		if tcpAddr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
 			if tcpAddr.IP.Equal(controllerResolvedAddr.IP) && tcpAddr.Port == controllerResolvedAddr.Port {
-				return conn.CreateTopics(topics...)
+				return conn, nil
 			}
 		}
 	}
 
 	// If not found, create a new connection
-	conn, err := m.dialer.DialContext(context.Background(), "tcp", controllerAddr)
+	return m.dialController(controllerAddr)
+}
+
+func (m *multiConn) CreateTopics(topics ...kafka.TopicConfig) error {
+	conn, err := m.controllerConn()
 	if err != nil {
 		return err
 	}
-
-	m.conns = append(m.conns, conn)
 
 	return conn.CreateTopics(topics...)
 }
 
 func (m *multiConn) DeleteTopics(topics ...string) error {
-	controller, err := m.Controller()
+	conn, err := m.controllerConn()
 	if err != nil {
 		return err
 	}
-
-	controllerAddr := net.JoinHostPort(controller.Host, strconv.Itoa(controller.Port))
-
-	controllerResolvedAddr, err := net.ResolveTCPAddr("tcp", controllerAddr)
-	if err != nil {
-		return err
-	}
-
-	for _, conn := range m.conns {
-		if conn == nil {
-			continue
-		}
-
-		if tcpAddr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
-			// Match IP (after resolution) and Port
-			if tcpAddr.IP.Equal(controllerResolvedAddr.IP) && tcpAddr.Port == controllerResolvedAddr.Port {
-				return conn.DeleteTopics(topics...)
-			}
-		}
-	}
-
-	// If not found, create a new connection
-	conn, err := m.dialer.DialContext(context.Background(), "tcp", controllerAddr)
-	if err != nil {
-		return err
-	}
-
-	m.conns = append(m.conns, conn)
 
 	return conn.DeleteTopics(topics...)
 }
 
 func (m *multiConn) Close() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
 	var err error
 
 	for _, conn := range m.conns {

@@ -43,7 +43,13 @@ func (k *kafkaClient) Health() datasource.Health {
 
 	health.Details["brokers"] = brokerStatus
 	health.Details["backend"] = kafkaBackend
-	health.Details["writer"] = k.getWriterStatsAsMap()
+
+	// The writer is published by initialize; until the first dial succeeds,
+	// reconnectAdminLocked may have installed the admin pool without one.
+	if k.writer != nil {
+		health.Details["writer"] = k.getWriterStatsAsMap()
+	}
+
 	health.Details["readers"] = k.getReaderStatsAsMap(readers)
 
 	return health
@@ -121,6 +127,10 @@ func (k *kafkaClient) getReaderStatsAsMap(readers []Reader) []any {
 }
 
 func (k *kafkaClient) getWriterStatsAsMap() map[string]any {
+	if k.writer == nil {
+		return nil
+	}
+
 	writerStats := make(map[string]any)
 
 	if err := convertStructToMap(k.writer.Stats(), &writerStats); err != nil {

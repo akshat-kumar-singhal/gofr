@@ -1,8 +1,10 @@
 package kafka
 
 import (
+	"context"
 	"net"
 	"strconv"
+	"sync"
 	"testing"
 
 	"github.com/segmentio/kafka-go"
@@ -53,6 +55,93 @@ func unusedLoopbackPort(t *testing.T) int {
 	require.NoError(t, ln.Close())
 
 	return port
+}
+
+func TestInstallConnection_ClosesReplacedPool(t *testing.T) {
+	ctrl := gomock.NewController(t)
+
+	mockOld := NewMockConnection(ctrl)
+	mockNew := NewMockConnection(ctrl)
+	old := &multiConn{conns: []Connection{mockOld}}
+	replacement := &multiConn{conns: []Connection{mockNew}}
+	writer := NewMockWriter(ctrl)
+	dialer := &kafka.Dialer{}
+
+	k := &kafkaClient{conn: old, closed: make(chan struct{}), logger: logging.NewMockLogger(logging.DEBUG)}
+
+	// The pool reconnectAdminLocked installed must be closed once initialize replaces it.
+	mockOld.EXPECT().Close().Return(nil).Times(1)
+
+	require.NoError(t, k.installConnection(dialer, replacement, writer))
+
+	assert.Same(t, replacement, k.conn)
+	assert.Same(t, dialer, k.dialer)
+	assert.Equal(t, Writer(writer), k.writer)
+}
+
+func TestInstallConnection_ClosedClientClosesNewPool(t *testing.T) {
+	ctrl := gomock.NewController(t)
+
+	mockNew := NewMockConnection(ctrl)
+	replacement := &multiConn{conns: []Connection{mockNew}}
+	writer := NewMockWriter(ctrl)
+
+	k := &kafkaClient{closed: make(chan struct{}), logger: logging.NewMockLogger(logging.DEBUG)}
+	close(k.closed)
+
+	mockNew.EXPECT().Close().Return(nil).Times(1)
+	writer.EXPECT().Close().Return(nil).Times(1)
+
+	err := k.installConnection(&kafka.Dialer{}, replacement, writer)
+
+	require.ErrorIs(t, err, errClientClosed)
+	assert.Nil(t, k.conn)
+}
+
+func TestMultiConn_ConcurrentCreateDeleteTopics(t *testing.T) {
+	const workers = 16
+
+	ctrl := gomock.NewController(t)
+
+	existing := NewMockConnection(ctrl)
+	existing.EXPECT().Controller().Return(kafka.Broker{Host: "127.0.0.1", Port: 9092}, nil).AnyTimes()
+	existing.EXPECT().RemoteAddr().Return(&net.TCPAddr{IP: net.ParseIP("127.0.0.2"), Port: 9092}).AnyTimes()
+
+	m := &multiConn{
+		conns: []Connection{existing},
+		// The dialed connections report a different address, so every call dials and appends.
+		dial: func(context.Context, string, string) (Connection, error) {
+			c := NewMockConnection(ctrl)
+			c.EXPECT().RemoteAddr().Return(&net.TCPAddr{IP: net.ParseIP("127.0.0.3"), Port: 9092}).AnyTimes()
+			c.EXPECT().Controller().Return(kafka.Broker{Host: "127.0.0.1", Port: 9092}, nil).AnyTimes()
+			c.EXPECT().CreateTopics(gomock.Any()).Return(nil).AnyTimes()
+			c.EXPECT().DeleteTopics(gomock.Any()).Return(nil).AnyTimes()
+
+			return c, nil
+		},
+	}
+
+	var wg sync.WaitGroup
+
+	for range workers {
+		wg.Add(2)
+
+		go func() {
+			defer wg.Done()
+
+			assert.NoError(t, m.CreateTopics(kafka.TopicConfig{Topic: "t"}))
+		}()
+
+		go func() {
+			defer wg.Done()
+
+			assert.NoError(t, m.DeleteTopics("t"))
+		}()
+	}
+
+	wg.Wait()
+
+	assert.Len(t, m.conns, 2*workers+1)
 }
 
 func TestKafkaClient_AdminMethods_NotConnected(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"github.com/segmentio/kafka-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 
 	"gofr.dev/pkg/gofr/datasource"
 )
@@ -198,6 +199,28 @@ func TestKafkaHealth_SkipsNilConnections(t *testing.T) {
 
 	assert.Equal(t, datasource.StatusUp, health.Status)
 	assert.Equal(t, []map[string]any{healthyControllerStatus("127.0.0.1:9092")}, health.Details["brokers"])
+}
+
+// reconnectAdminLocked installs the admin pool before initialize publishes a writer, so Health
+// must cope with a nil writer in that window.
+func TestHealth_AdminConnWithoutWriter(t *testing.T) {
+	client := &kafkaClient{
+		conn: &multiConn{
+			conns: []Connection{
+				&MockConn{addr: "127.0.0.1:9092", isHealthy: true, isControl: true},
+			},
+		},
+		reader: make(map[string]Reader),
+		logger: &mockLogger{},
+	}
+
+	var health datasource.Health
+
+	require.NotPanics(t, func() { health = client.Health() })
+
+	assert.Equal(t, datasource.StatusUp, health.Status)
+	assert.NotContains(t, health.Details, "writer")
+	assert.NotContains(t, health.Details, healthKeyError)
 }
 
 func TestConvertStructToMap(t *testing.T) {
