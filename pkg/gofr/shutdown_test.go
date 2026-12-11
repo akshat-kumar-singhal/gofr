@@ -74,12 +74,20 @@ func Test_getShutdownTimeoutFromConfig_Success(t *testing.T) {
 }
 
 func Test_getShutdownTimeoutFromConfig_Error(t *testing.T) {
-	mockConfig := config.NewMockConfig(map[string]string{
-		"SHUTDOWN_GRACE_PERIOD": "invalid",
-	})
+	// A zero or negative period would give the servers an already-expired deadline, so it is
+	// rejected like an unparsable value and the callers fall back to the 30s default.
+	for _, value := range []string{"invalid", "0s", "-5s"} {
+		t.Run(value, func(t *testing.T) {
+			mockConfig := config.NewMockConfig(map[string]string{
+				"SHUTDOWN_GRACE_PERIOD": value,
+			})
 
-	_, err := getShutdownTimeoutFromConfig(mockConfig)
-	require.Error(t, err)
+			timeout, err := getShutdownTimeoutFromConfig(mockConfig)
+
+			require.Error(t, err)
+			assert.Equal(t, 30*time.Second, timeout)
+		})
+	}
 }
 
 // freeTCPPort returns a port that was free at the moment it was probed. The

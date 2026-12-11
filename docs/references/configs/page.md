@@ -194,7 +194,7 @@ This document lists all the configuration options supported by the GoFr framewor
 ---
 
 -  SHUTDOWN_GRACE_PERIOD
--  Timeout duration for server shutdown process
+-  Timeout duration for server shutdown process, a Go duration greater than zero. An unparsable or non-positive value is logged and the default is used
 -  30s
 
 ---

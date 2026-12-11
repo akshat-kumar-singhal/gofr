@@ -3,10 +3,13 @@ package gofr
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"gofr.dev/pkg/gofr/config"
 )
+
+var errNonPositiveGracePeriod = errors.New("SHUTDOWN_GRACE_PERIOD must be greater than zero")
 
 // ShutdownWithContext handles the shutdown process with context timeout.
 // It takes a shutdown function and a force close function as parameters.
@@ -42,6 +45,10 @@ func getShutdownTimeoutFromConfig(cfg config.Config) (time.Duration, error) {
 	timeout, err := time.ParseDuration(value)
 	if err != nil {
 		return shutDownTimeout, err
+	}
+
+	if timeout <= 0 {
+		return shutDownTimeout, fmt.Errorf("%w: %s", errNonPositiveGracePeriod, value)
 	}
 
 	return timeout, nil
