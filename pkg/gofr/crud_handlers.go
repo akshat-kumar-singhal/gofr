@@ -97,7 +97,7 @@ func scanEntity(object any) (*entity, error) {
 
 	// The first field is the primary key, so a struct without fields has none.
 	if entityType.NumField() == 0 {
-		return nil, errEntityHasNoFields
+		return nil, fmt.Errorf("failed to register routes for '%s' struct, %w", entityType.Name(), errEntityHasNoFields)
 	}
 
 	structName := entityType.Name()

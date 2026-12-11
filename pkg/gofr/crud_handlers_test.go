@@ -131,7 +131,7 @@ func Test_scanEntity(t *testing.T) {
 			desc:  "struct with no fields",
 			input: &struct{}{},
 			resp:  nil,
-			err:   errEntityHasNoFields,
+			err:   fmt.Errorf("failed to register routes for '%s' struct, %w", "", errEntityHasNoFields),
 		},
 	}
 

@@ -77,7 +77,7 @@ type user struct {
 
 Now when posting data for the user struct, the `Id` we be auto-incremented and the `Name` will be a not-null field in table.
 
-A `not_null` field that is empty, zero or null in the request is rejected with a `400 Bad Request` whose message names the field, for example `field cannot be empty: name`.
+A `not_null` field that is empty, zero or null in a create (`POST`) request is rejected with a `400 Bad Request` whose message names the field, for example `field cannot be empty: name`.
 
 ## Benefits of Adding REST Handlers of GoFr
 
