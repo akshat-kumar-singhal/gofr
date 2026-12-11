@@ -21,7 +21,7 @@ type InfluxDB interface {
     DeleteOrganization(ctx context.Context, orgID string) error
     ListOrganization(ctx context.Context) (map[string]string, error)
 
-    CreateBucket(ctx context.Context, org, bucket string) (string, error)
+    CreateBucket(ctx context.Context, orgID, bucket string) (string, error)
     DeleteBucket(ctx context.Context, bucketID string) error
     ListBuckets(ctx context.Context, org string) (map[string]string, error)
 
@@ -55,10 +55,9 @@ import (
 )
 
 func main() {
-	
-    // Create a new GoFr application
-    app := gofr.New() 
-	
+	// Create a new GoFr application
+	app := gofr.New()
+
 	// Initialize InfluxDB client
 	client := influxdb.New(influxdb.Config{
 		URL:   "http://localhost:8086",
