@@ -19,7 +19,10 @@ import (
 	gofrSQL "gofr.dev/pkg/gofr/datasource/sql"
 )
 
-var errTestReplicaFailed = errors.New("replica connection failed")
+var (
+	errTestReplicaFailed = errors.New("replica connection failed")
+	errTestCallerGaveUp  = errors.New("caller gave up")
+)
 
 const (
 	healthStatusUP   = "UP"
@@ -537,6 +540,50 @@ func TestResolver_QueryContext_WithFallback(t *testing.T) {
 	require.NoError(t, rows.Err())
 	require.NoError(t, err)
 	assert.NotNil(t, rows)
+}
+
+func TestResolver_QueryContext_CallerCancelDoesNotTripBreaker(t *testing.T) {
+	errCause := errTestCallerGaveUp
+
+	tests := []struct {
+		name     string
+		cause    error
+		replyErr error
+	}{
+		{name: "context canceled", cause: nil, replyErr: context.Canceled},
+		{name: "cancel cause", cause: errCause, replyErr: errCause},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mocks := setupMocks(t)
+			defer mocks.Ctrl.Finish()
+
+			ctx, cancel := context.WithCancelCause(WithHTTPMethod(t.Context(), "GET"))
+			cancel(tc.cause)
+
+			readQuery := "SELECT * FROM users"
+
+			// No expectation on the primary: a fallback would be an unexpected call.
+			mocks.Strategy.EXPECT().Next(2).Return(0).AnyTimes()
+			mocks.MockReplicas[0].EXPECT().QueryContext(gomock.Any(), readQuery).
+				Return(nil, tc.replyErr).Times(defaultMaxFailures + 1)
+
+			for range defaultMaxFailures + 1 {
+				rows, err := mocks.Resolver.QueryContext(ctx, readQuery)
+
+				require.ErrorIs(t, err, tc.replyErr)
+				require.Nil(t, rows)
+
+				if rows != nil {
+					require.NoError(t, rows.Err())
+				}
+			}
+
+			assert.True(t, mocks.Resolver.replicas[0].breaker.allowRequest())
+			assert.Equal(t, uint64(0), mocks.Resolver.stats.replicaFailures.Load())
+		})
+	}
 }
 
 func TestResolver_HealthCheck(t *testing.T) {

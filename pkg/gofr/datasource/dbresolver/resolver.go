@@ -330,6 +330,8 @@ func (r *Resolver) QueryContext(ctx context.Context, query string, args ...any) 
 }
 
 // executeReplicaQuery attempts to execute query on replica with fallback handling.
+// Every replica error counts toward the circuit breaker and falls back to the primary,
+// except a cancellation by the caller (see canceledByCaller), which is returned as is.
 func (r *Resolver) executeReplicaQuery(ctx context.Context, span trace.Span, start time.Time,
 	query string, args ...any) (*sql.Rows, error) {
 	wrapper := r.selectHealthyReplica()
@@ -348,6 +350,14 @@ func (r *Resolver) executeReplicaQuery(ctx context.Context, span trace.Span, sta
 		return rows, nil
 	}
 
+	// The caller hung up: that says nothing about the replica, and the primary would fail on the
+	// same canceled context, so return the error without a failure record or a fallback.
+	if canceledByCaller(ctx, err) {
+		r.recordStats(start, "query", "replica", span, true, &wrapper.index)
+
+		return nil, err
+	}
+
 	// Record failure.
 	wrapper.breaker.recordFailure()
 	r.stats.replicaFailures.Add(1)
@@ -357,6 +367,25 @@ func (r *Resolver) executeReplicaQuery(ctx context.Context, span trace.Span, sta
 	}
 
 	return r.fallbackToPrimary(ctx, span, start, query, "Falling back to primary for read operation", args...)
+}
+
+// canceledByCaller reports whether err is the caller canceling ctx rather than an outcome
+// of the replica. The driver returns context.Cause(ctx), so a caller that canceled with
+// context.WithCancelCause sees its own cause instead of context.Canceled; both are matched.
+// Copied from the service package's circuit breaker (#4297), where it is unexported.
+//
+// context.DeadlineExceeded is deliberately not matched: a query that ran out of time is
+// evidence of a slow replica and keeps counting as a failure.
+//
+// The context.Cause arm could also match a replica error chain that wraps the same sentinel the
+// caller passed to WithCancelCause; that needs the caller to pick such a cause on purpose, and
+// treating a real cancellation as a replica failure is the worse mistake.
+func canceledByCaller(ctx context.Context, err error) bool {
+	if err == nil || !errors.Is(ctx.Err(), context.Canceled) {
+		return false
+	}
+
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.Cause(ctx))
 }
 
 // fallbackToPrimary handles primary fallback logic with custom warning message.
