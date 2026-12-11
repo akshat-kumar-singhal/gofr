@@ -1131,3 +1131,20 @@ func withProcessorContext(t *testing.T) (context.Context, context.CancelFunc) {
 
 	return ctx, cancel
 }
+
+func TestSubscribe_TopicMismatch(t *testing.T) {
+	client := New(getTestConfigs())
+	client.UseLogger(discardLogger{})
+	client.producer = &azeventhubs.ProducerClient{}
+	client.consumer = &mockConsumerClient{}
+	client.processor = &fakeProcessor{next: func(context.Context) partitionReceiver {
+		t.Error("the processor must not be consulted for a mismatched topic")
+
+		return nil
+	}}
+
+	msg, err := client.Subscribe(t.Context(), "other-topic")
+
+	require.ErrorIs(t, err, ErrTopicMismatch)
+	require.Nil(t, msg)
+}

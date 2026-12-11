@@ -265,6 +265,10 @@ func (c *Client) Connect() {
 // returns errProcessorStopped rather than reading around the checkpoint store: the supervisor is
 // re-creating the processor, and reading from the latest position instead would skip events.
 func (c *Client) Subscribe(ctx context.Context, topic string) (*pubsub.Message, error) {
+	if topic != c.cfg.EventhubName {
+		return nil, ErrTopicMismatch
+	}
+
 	proc := c.currentProcessor()
 
 	if c.producer == nil || c.consumer == nil || proc == nil {
