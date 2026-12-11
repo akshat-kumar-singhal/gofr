@@ -191,7 +191,13 @@ func (redisMigrator) startRefresh(ctx context.Context, cancel context.CancelFunc
 	}
 }
 
+// unlock always delegates to the next migrator, even when releasing the Redis lock fails, so one
+// failed release does not leave the other datasources' locks to expire on their TTL.
 func (m redisMigrator) unlock(c *container.Container, ownerID string) error {
+	return joinUnlockErrors(m.releaseLock(c, ownerID), m.migrator.unlock(c, ownerID))
+}
+
+func (redisMigrator) releaseLock(c *container.Container, ownerID string) error {
 	// Use Lua script to ensure we only delete the lock if we own it
 	script := `
 		if redis.call("get", KEYS[1]) == ARGV[1] then
@@ -217,7 +223,7 @@ func (m redisMigrator) unlock(c *container.Container, ownerID string) error {
 
 	c.Debug("Redis lock released successfully")
 
-	return m.migrator.unlock(c, ownerID)
+	return nil
 }
 
 func (redisMigrator) name() string {
