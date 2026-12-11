@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,7 +83,8 @@ func TestQueryLog_PrettyPrint_PipelineShortArgs(t *testing.T) {
 			assert.Contains(t, out, "pipeline")
 			assert.Contains(t, out, "REDIS")
 			assert.Contains(t, out, tc.want)
-			assert.NotContains(t, out, "[")
+			// the payload follows the duration; ANSI codes also contain '[', so check the tail only
+			assert.True(t, strings.HasSuffix(out, " "+tc.want+"\n"), "unexpected payload in %q", out)
 		})
 	}
 }
