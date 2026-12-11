@@ -305,9 +305,7 @@ func (c *Client) addTrace(ctx context.Context, method, key string) trace.Span {
 	return nil
 }
 
-const microsPerMilli = 1000
-
 // durationMS converts d to fractional milliseconds so sub-millisecond calls are not truncated to zero.
 func durationMS(d time.Duration) float64 {
-	return float64(d.Microseconds()) / microsPerMilli
+	return float64(d) / float64(time.Millisecond)
 }
