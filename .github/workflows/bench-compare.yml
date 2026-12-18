@@ -28,12 +28,13 @@ jobs:
     timeout-minutes: 90
     env:
       ROUNDS: ${{ github.event_name == 'workflow_dispatch' && inputs.rounds || '10' }}
-      BASE: perf/request-hot-path
+      # The development commit the three perf branches are rebased on (#4875 merged).
+      BASE: 81aa130a31f78c6f4813f0b84dc534dfd4b29471
       PRS: perf/small-alloc-cuts perf/mux-chain-cache perf/log-encoder
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: perf/request-hot-path
+          ref: perf/log-encoder
           fetch-depth: 0
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -57,16 +58,19 @@ jobs:
             echo "built $1 from $(git -C "$2" rev-parse --short HEAD)"
           }
 
-          for ref in $BASE $PRS; do
+          git worktree add -q --detach "$RUNNER_TEMP/wt/baseline" "$BASE"
+          build baseline "$RUNNER_TEMP/wt/baseline"
+
+          for ref in $PRS; do
             name=${ref#perf/}
-            git worktree add -q "$RUNNER_TEMP/wt/$name" "origin/$ref"
+            git worktree add -q --detach "$RUNNER_TEMP/wt/$name" "origin/$ref"
             build "$name" "$RUNNER_TEMP/wt/$name"
           done
 
           # All three PRs merged. Only the allocation guards' count rows conflict (test
           # files, not run here); any conflict outside a _test.go file stops the job.
           wt="$RUNNER_TEMP/wt/combined"
-          git worktree add -q -b combined "$wt" "origin/$BASE"
+          git worktree add -q -b combined "$wt" "$BASE"
           for ref in $PRS; do
             if ! git -C "$wt" merge -q --no-edit "origin/$ref"; then
               conflicts=$(git -C "$wt" diff --name-only --diff-filter=U)
@@ -85,7 +89,7 @@ jobs:
       - name: Run in turns
         run: |
           mkdir -p results
-          names="request-hot-path small-alloc-cuts mux-chain-cache log-encoder combined"
+          names="baseline small-alloc-cuts mux-chain-cache log-encoder combined"
           for round in $(seq "$ROUNDS"); do
             order=$(tr ' ' '\n' <<<"$names" | shuf | tr '\n' ' ')
             echo "round $round: $order"
@@ -103,7 +107,7 @@ jobs:
           go install golang.org/x/perf/cmd/benchstat@v0.0.0-20261209194708-331cfee220ce
           cd results
           "$(go env GOPATH)/bin/benchstat" \
-            baseline=request-hot-path.txt small-alloc-cuts=small-alloc-cuts.txt \
+            baseline=baseline.txt small-alloc-cuts=small-alloc-cuts.txt \
             mux-chain-cache=mux-chain-cache.txt log-encoder=log-encoder.txt \
             combined=combined.txt > benchstat.txt
           cat benchstat.txt
@@ -113,4 +117,59 @@ jobs:
         if: always()
         with:
           name: bench-results
+          path: results/
+
+  # BenchmarkStatObject of #4796: the same benchmark file on the branch's base and on the branch.
+  ftp-stat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BASE: c920889dcb612afdec12f492d523c4dfa1881490
+      FTP: pkg/gofr/datasource/file/ftp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: fix/ftp-mkdir-stat-4735
+          fetch-depth: 0
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Build test binaries
+        run: |
+          go version
+          grep -m1 'model name' /proc/cpuinfo
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/wt"
+          git worktree add -q --detach "$RUNNER_TEMP/wt/development" "$BASE"
+          git worktree add -q --detach "$RUNNER_TEMP/wt/pr" origin/fix/ftp-mkdir-stat-4735
+          cp "$RUNNER_TEMP/wt/pr/$FTP/stat_bench_test.go" "$RUNNER_TEMP/wt/development/$FTP/"
+          for name in development pr; do
+            (cd "$RUNNER_TEMP/wt/$name/$FTP" && go test -c -o "$RUNNER_TEMP/bin/$name.test" .)
+            echo "built $name from $(git -C "$RUNNER_TEMP/wt/$name" rev-parse --short HEAD)"
+          done
+
+      - name: Run in turns
+        run: |
+          mkdir -p results
+          for round in $(seq 10); do
+            for name in $(printf '%s\n' development pr | shuf); do
+              (cd "$RUNNER_TEMP/wt/$name/$FTP" && "$RUNNER_TEMP/bin/$name.test" \
+                -test.run '^$' -test.bench '^BenchmarkStatObject$' -test.benchmem -test.count 1) \
+                >> "results/$name.txt"
+            done
+          done
+          grep -c '^BenchmarkStatObject' results/*.txt
+
+      - name: benchstat
+        run: |
+          go install golang.org/x/perf/cmd/benchstat@v0.0.0-20261209194708-331cfee220ce
+          cd results
+          "$(go env GOPATH)/bin/benchstat" development=development.txt pr=pr.txt > benchstat.txt
+          cat benchstat.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ftp-results
           path: results/
