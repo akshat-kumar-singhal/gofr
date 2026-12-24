@@ -481,10 +481,7 @@ func TestIsRetriableConnErr(t *testing.T) {
 }
 
 func TestClient_StatusError_RedactsKey(t *testing.T) {
-	c := &Client{}
-	c.apiKey = "sk-secret-123"
-
-	err := c.statusError(http.StatusBadRequest, []byte("invalid auth: Bearer sk-secret-123"))
+	err := statusError(http.StatusBadRequest, []byte("invalid auth: Bearer sk-secret-123"), "sk-secret-123")
 	assert.NotContains(t, err.Error(), "sk-secret-123")
 	assert.Contains(t, err.Error(), "[REDACTED]")
 }

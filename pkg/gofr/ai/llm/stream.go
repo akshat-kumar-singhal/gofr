@@ -54,7 +54,12 @@ func (c *Client) Stream(ctx context.Context, messages []ai.Message, opts ...ai.O
 		return nil, err
 	}
 
-	resp, err := c.post(ctx, chatCompletionsPath, body)
+	token, err := c.token(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := c.post(ctx, chatCompletionsPath, body, token)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +70,7 @@ func (c *Client) Stream(ctx context.Context, messages []ai.Message, opts ...ai.O
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrBodyLen+1))
 		_ = resp.Body.Close()
 
-		return nil, c.statusError(resp.StatusCode, data)
+		return nil, statusError(resp.StatusCode, data, token)
 	}
 
 	streaming = true

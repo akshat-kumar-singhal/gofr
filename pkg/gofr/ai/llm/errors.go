@@ -11,4 +11,6 @@ var (
 	errStreamRead       = errors.New("llm: stream read failed")
 	errProvider         = errors.New("llm: provider returned an error")
 	errUnknownProvider  = errors.New("llm: unknown provider and no BaseURL set")
+	errTokenSource      = errors.New("llm: failed to get a token from TokenSource")
+	errEmptyToken       = errors.New("empty token")
 )

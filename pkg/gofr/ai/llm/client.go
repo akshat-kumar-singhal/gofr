@@ -36,6 +36,9 @@ const (
 	healthTTL          = 5 * time.Second
 	healthProbeTimeout = 3 * time.Second
 	maxErrBodyLen      = 512
+	// minPartialSecret is the shortest cut-off secret that is redacted at the end of an error body.
+	minPartialSecret = 8
+	redacted         = "[REDACTED]"
 
 	chatCompletionsPath = "chat/completions"
 	embeddingsPath      = "embeddings"
@@ -74,6 +77,12 @@ type Client struct {
 	// internally and turn every request's tail latency pathological. HealthCheck is never limited.
 	// Zero (the default) means unlimited.
 	MaxConcurrentRequests int
+	// TokenSource, when set, supplies the bearer token instead of the configured API key, which is then
+	// not read. It is asked once per call and once per health probe. The client does not keep the token,
+	// so the source must cache and renew it, and must be safe for concurrent use. An error or an empty
+	// token fails the call before any request is sent. The error text can reach traces, so it must not
+	// contain a secret.
+	TokenSource func(ctx context.Context) (string, error)
 
 	apiKey  string
 	baseURL string
@@ -171,7 +180,7 @@ func (c *Client) resolve() {
 		c.baseURL = def.baseURL
 	}
 
-	if c.apiKey != "" {
+	if c.TokenSource != nil || c.apiKey != "" {
 		return
 	}
 
@@ -203,7 +212,7 @@ func (c *Client) usesGenericKey() bool {
 // warnIgnoredGenericKey logs that LLM_API_KEY is set but not sent by this client because LLM_PROVIDER
 // names another provider, and where its key comes from instead. It never logs a key.
 func (c *Client) warnIgnoredGenericKey() {
-	if c.usesGenericKey() || c.lookupKey(envAPIKey) == "" {
+	if c.TokenSource != nil || c.usesGenericKey() || c.lookupKey(envAPIKey) == "" {
 		return
 	}
 
@@ -433,7 +442,12 @@ func (c *Client) probe(ctx context.Context) datasource.Health {
 	pctx, cancel := context.WithTimeout(ctx, healthProbeTimeout)
 	defer cancel()
 
-	resp, err := c.svc.GetWithHeaders(pctx, modelsPath, nil, c.headers())
+	token, err := c.token(pctx)
+	if err != nil {
+		return health
+	}
+
+	resp, err := c.svc.GetWithHeaders(pctx, modelsPath, nil, headers(token))
 	if err != nil {
 		return health
 	}
@@ -471,10 +485,29 @@ func (c *Client) buildRequest(messages []ai.Message, opts []ai.Option, stream bo
 	return body, nil
 }
 
-func (c *Client) headers() map[string]string {
+// token returns the bearer token for one call: from TokenSource when it is set, otherwise the
+// configured API key, which may be empty.
+func (c *Client) token(ctx context.Context) (string, error) {
+	if c.TokenSource == nil {
+		return c.apiKey, nil
+	}
+
+	token, err := c.TokenSource(ctx)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errTokenSource, err)
+	}
+
+	if token == "" {
+		return "", fmt.Errorf("%w: %w", errTokenSource, errEmptyToken)
+	}
+
+	return token, nil
+}
+
+func headers(token string) map[string]string {
 	h := map[string]string{headerContentType: contentTypeJSON}
-	if c.apiKey != "" {
-		h[headerAuthorization] = "Bearer " + c.apiKey
+	if token != "" {
+		h[headerAuthorization] = "Bearer " + token
 	}
 
 	return h
@@ -482,16 +515,16 @@ func (c *Client) headers() map[string]string {
 
 // post sends the request with a small, condition-aware retry: connection errors that never reached
 // the server and HTTP 429 are retried; a timed-out request is not retried (it may have been
-// delivered) and a canceled context aborts immediately.
-func (c *Client) post(ctx context.Context, path string, body []byte) (*http.Response, error) {
-	headers := c.headers()
+// delivered) and a canceled context aborts immediately. Every attempt sends the same token.
+func (c *Client) post(ctx context.Context, path string, body []byte, token string) (*http.Response, error) {
+	h := headers(token)
 
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 
-		resp, err := c.svc.PostWithHeaders(ctx, path, nil, body, headers)
+		resp, err := c.svc.PostWithHeaders(ctx, path, nil, body, h)
 
 		if !shouldRetry(ctx, resp, err) || attempt == maxRetries {
 			if err != nil {
@@ -515,7 +548,12 @@ func (c *Client) post(ctx context.Context, path string, body []byte) (*http.Resp
 // body-read and non-2xx status failures to errors. Decoding the success body is left to the caller,
 // so Chat and Embed share it; Stream reads its body incrementally and does not.
 func (c *Client) postJSON(ctx context.Context, path string, body []byte) ([]byte, error) {
-	resp, err := c.post(ctx, path, body)
+	token, err := c.token(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := c.post(ctx, path, body, token)
 	if err != nil {
 		return nil, err
 	}
@@ -527,7 +565,7 @@ func (c *Client) postJSON(ctx context.Context, path string, body []byte) ([]byte
 	}
 
 	if !isSuccess(resp.StatusCode) {
-		return nil, c.statusError(resp.StatusCode, data)
+		return nil, statusError(resp.StatusCode, data, token)
 	}
 
 	return data, nil
@@ -605,19 +643,33 @@ func isSuccess(code int) bool {
 	return code >= http.StatusOK && code < http.StatusMultipleChoices
 }
 
-// statusError wraps a non-2xx response with the status code and a truncated response body. The API
-// key is redacted in case a misbehaving proxy echoes request headers in its error page.
-func (c *Client) statusError(status int, body []byte) error {
+// statusError wraps a non-2xx response with the status code and a truncated response body. The
+// token this call used is redacted in case a misbehaving proxy echoes request headers in its error page.
+func statusError(status int, body []byte, token string) error {
 	msg := strings.TrimSpace(string(body))
 	if len(msg) > maxErrBodyLen {
 		msg = strings.ToValidUTF8(msg[:maxErrBodyLen], "")
 	}
 
-	if c.apiKey != "" {
-		msg = strings.ReplaceAll(msg, c.apiKey, "[REDACTED]")
+	return fmt.Errorf("%w: status %d: %s", errUnexpectedStatus, status, redact(msg, token))
+}
+
+// redact removes secret from msg. The body is cut to maxErrBodyLen first and a token can be longer than
+// that, so the start of a secret at the end of msg is removed too.
+func redact(msg, secret string) string {
+	if secret == "" {
+		return msg
 	}
 
-	return fmt.Errorf("%w: status %d: %s", errUnexpectedStatus, status, msg)
+	msg = strings.ReplaceAll(msg, secret, redacted)
+
+	for n := min(len(secret)-1, len(msg)); n >= minPartialSecret; n-- {
+		if strings.HasSuffix(msg, secret[:n]) {
+			return msg[:len(msg)-n] + redacted
+		}
+	}
+
+	return msg
 }
 
 // cloneHealth copies the health so a cached value's Details map is never shared with callers.

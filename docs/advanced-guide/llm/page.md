@@ -272,6 +272,38 @@ mechanism to learn:
 GROQ_API_KEY=your-key-here
 ```
 
+### Tokens that expire
+
+Some providers and gateways issue short-lived tokens instead of a fixed key. Set `TokenSource` to a function
+that returns the current token, and the client sends it as the bearer token:
+
+```go
+src := oauthConfig.TokenSource(context.Background()) // golang.org/x/oauth2: caches and renews the token
+
+app.AddLLM(&llm.Client{
+	Provider: llm.OpenAI,
+	Model:    "custom-model",
+	BaseURL:  "https://my-gateway.example.com/v1",
+	TokenSource: func(context.Context) (string, error) {
+		token, err := src.Token()
+		if err != nil {
+			return "", err
+		}
+
+		return token.AccessToken, nil
+	},
+})
+```
+
+- The client asks for a token once per `Chat`, `Generate`, `Stream` or `Embed` call, and once per health probe.
+  Retries of a call reuse its token.
+- **Your function owns caching and renewal**, because the client keeps no token between calls. It must be safe
+  for concurrent use, and should respect the context when it makes a request of its own.
+- With `TokenSource` set, no API key is read from the configuration.
+- If it returns an error or an empty token, the call fails and no request is sent. The health check then
+  reports `DOWN`.
+- Its error text can appear in traces, so it must not contain a token or a secret.
+
 ### Custom token-usage fields
 
 Token counts are read from the OpenAI usage shape, which every built-in provider uses, so input
