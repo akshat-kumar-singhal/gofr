@@ -1,0 +1,96 @@
+name: Live run for PR 4802
+
+on:
+  push:
+    branches:
+      - live-run/4802-getall
+
+permissions:
+  contents: read
+
+env:
+  # The commit on development where the pull request branched off, and the head of the pull request.
+  BEFORE_SHA: fc9e795c98250cdc53f0cc4923b0b1266bfa88c3
+  AFTER_SHA: 90951b1fe1b7538116ba13e7978a92a502103271
+
+jobs:
+  live-run:
+    name: GetAll on real MySQL and Postgres
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: password
+          MYSQL_DATABASE: live
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -ppassword"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: live
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d live"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Check out the live run
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check out the code before the change
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BEFORE_SHA }}
+          path: before
+          persist-credentials: false
+
+      - name: Check out the pull request
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.AFTER_SHA }}
+          path: after
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: after/go.mod
+          cache-dependency-path: after/go.sum
+
+      - name: Build the app with both versions
+        env:
+          GOWORK: "off"
+        run: |
+          for build in before after; do
+            mkdir "$build/live-run-app"
+            cp live-run/app/main.go "$build/live-run-app/"
+            (cd "$build" && go build -o "../live-run/app-$build" ./live-run-app)
+          done
+
+      - name: Create the tables
+        env:
+          MYSQL_ID: ${{ job.services.mysql.id }}
+          POSTGRES_ID: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i -e MYSQL_PWD=password "$MYSQL_ID" mysql -h 127.0.0.1 -uroot live < live-run/mysql.sql
+          docker exec -i "$POSTGRES_ID" psql -v ON_ERROR_STOP=1 -U postgres -d live < live-run/postgres.sql
+          mysql_version=$(docker exec -e MYSQL_PWD=password "$MYSQL_ID" mysql -h 127.0.0.1 -uroot -Nse 'SELECT VERSION()')
+          postgres_version=$(docker exec "$POSTGRES_ID" psql -U postgres -d live -Atc 'SHOW server_version')
+          echo "MYSQL_VERSION=MySQL $mysql_version" >> "$GITHUB_ENV"
+          echo "POSTGRES_VERSION=Postgres $postgres_version" >> "$GITHUB_ENV"
+
+      - name: Call the app
+        working-directory: live-run
+        run: bash run.sh
